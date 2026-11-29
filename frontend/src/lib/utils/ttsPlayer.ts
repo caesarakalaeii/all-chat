@@ -105,13 +105,34 @@ function capitalizePlatform(p: string): string {
  * live in ChatMessage.event.metadata (Record<string, unknown>).
  */
 function eventNumber(msg: ChatMessage, key: string): number {
-  const raw = msg.event?.metadata?.[key]
+  return toFiniteNumber(msg.event?.metadata?.[key]) ?? 0
+}
+
+function toFiniteNumber(raw: unknown): number | null {
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw
   if (typeof raw === 'string') {
     const parsed = Number(raw)
     if (Number.isFinite(parsed)) return parsed
   }
-  return 0
+  return null
+}
+
+/**
+ * The viewer count of a raid, from whichever key the producer used.
+ *
+ * Twitch listeners put it in `metadata.viewer_count`; the message-processor
+ * normalizer also copies it into `event.value.amount`. `metadata.viewers` is
+ * the legacy key and is still read so replayed older events are not silently
+ * announced as zero.
+ */
+function raidViewers(msg: ChatMessage): number {
+  const metadata = msg.event?.metadata
+  return (
+    toFiniteNumber(metadata?.viewer_count) ??
+    toFiniteNumber(msg.event?.value?.amount) ??
+    toFiniteNumber(metadata?.viewers) ??
+    0
+  )
 }
 
 /**
@@ -220,7 +241,7 @@ export function createTTSPlayer(initialSettings: TTSSettings, onFallback?: () =>
           return `${platformPrefix}${display} cheered ${bits} bits${rawText ? `: ${rawText}` : ''}`
         }
         case 'raid': {
-          const viewers = eventNumber(msg, 'viewers')
+          const viewers = raidViewers(msg)
           return `${platformPrefix}${display} raided with ${viewers} viewers`
         }
         case 'super_chat':
