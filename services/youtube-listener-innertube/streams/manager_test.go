@@ -858,10 +858,13 @@ func TestSyncSources_RestartedDiscoveryKeepsGiveUpDeadline(t *testing.T) {
 
 	sm.set(&sourcemanager.ActiveSource{ID: "a", OverlayID: "overlay-1", ChannelID: channelID, IsActive: true})
 	m.syncSources(ctx)
-	first := discoveryStateFor(m, channelID)
-	require.NotNil(t, first)
+	require.NotNil(t, discoveryStateFor(m, channelID))
+
+	// Stand in for 50 minutes of fruitless discovery having already elapsed.
 	originalStart := time.Now().Add(-50 * time.Minute)
-	first.StartedAt = originalStart
+	m.mu.Lock()
+	m.discoverySince[channelID] = originalStart
+	m.mu.Unlock()
 
 	// Demand drops and returns, as an overlay reconnect does.
 	m.UpdateDemandedChannels(map[string]bool{})
