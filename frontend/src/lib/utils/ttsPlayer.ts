@@ -108,7 +108,6 @@ function eventNumber(msg: ChatMessage, key: string): number {
   return toFiniteNumber(msg.event?.metadata?.[key]) ?? 0
 }
 
-/** Coerce a metadata value to a number, or null when it is neither. */
 function toFiniteNumber(raw: unknown): number | null {
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw
   if (typeof raw === 'string') {
