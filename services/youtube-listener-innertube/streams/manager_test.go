@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -515,8 +516,13 @@ type fakeStreamDiscovery struct {
 	liveVideo string
 	// companionVideo is returned after liveVideo unless the companion mode is "off".
 	companionVideo string
-	notLive        map[string]bool
-	onCall         func(call string)
+	// notLive marks a video whose stream has ended: GetInitialContinuation fails
+	// it with ErrStreamEnded, the permanent classification.
+	notLive map[string]bool
+	// transientlyUnavailable marks a video that fails for a reason that may clear
+	// on a retry (rate limiting, an upcoming stream), so it must keep being tried.
+	transientlyUnavailable map[string]bool
+	onCall                 func(call string)
 }
 
 func (f *fakeStreamDiscovery) record(call string) {
@@ -539,6 +545,12 @@ func (f *fakeStreamDiscovery) setNotLive(videoID string, notLive bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.notLive[videoID] = notLive
+}
+
+func (f *fakeStreamDiscovery) setTransientlyUnavailable(videoID string, unavailable bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.transientlyUnavailable[videoID] = unavailable
 }
 
 func (f *fakeStreamDiscovery) DiscoverLiveStreams(_ context.Context, _, _, _, companionMode string) ([]string, error) {
@@ -565,7 +577,13 @@ func (f *fakeStreamDiscovery) GetInitialContinuation(_ context.Context, videoID,
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.notLive[videoID] {
-		return "", "", errors.New("no live chat for video")
+		// Mirrors what the real /next call returns for a video whose stream has
+		// finished, which is what makes the pin un-pollable for good rather than
+		// for this attempt only.
+		return "", "", fmt.Errorf("video %s: %w", videoID, innertube.ErrStreamEnded)
+	}
+	if f.transientlyUnavailable[videoID] {
+		return "", "", errors.New("unexpected status code from next API: 429")
 	}
 	return "", "", nil
 }
@@ -611,7 +629,10 @@ func newPinTestManager(t *testing.T, smClient *sourcemanager.Client) (*Manager, 
 
 	logger := zap.NewNop()
 	m := NewManager(nil, smClient, NewRepository(rdb, logger), nil, nil, nil, rdb, nil, logger, nil, nil, nil)
-	fake := &fakeStreamDiscovery{notLive: make(map[string]bool)}
+	fake := &fakeStreamDiscovery{
+		notLive:                make(map[string]bool),
+		transientlyUnavailable: make(map[string]bool),
+	}
 	m.discovery = fake
 	m.jitter = func() time.Duration { return 0 }
 	t.Cleanup(func() { stopEverything(m) })
@@ -714,7 +735,10 @@ func TestDiscoveryLoop_PinCachedBeforeStart(t *testing.T) {
 	state, ctx, cancel := reserveDiscovery(t, m, "UCpin", "pinnedVid01")
 
 	var mappingAtStart string
-	fake.setNotLive("pinnedVid01", true)
+	// A transient failure, not an ended stream: the mapping is kept so the retry
+	// targets the same video. An ended pin has its mapping dropped instead, which
+	// TestDiscoveryLoop_EndedPinMappingCleared covers.
+	fake.setTransientlyUnavailable("pinnedVid01", true)
 	fake.onCall = func(call string) {
 		switch call {
 		case "continuation:pinnedVid01":
@@ -731,6 +755,124 @@ func TestDiscoveryLoop_PinCachedBeforeStart(t *testing.T) {
 	mapping, err := m.repository.GetChannelVideoMapping(context.Background(), "UCpin")
 	require.NoError(t, err)
 	assert.Equal(t, "pinnedVid01", mapping)
+}
+
+// The counterpart to TestDiscoveryLoop_PinCachedBeforeStart: an ended pin must
+// not be left in the cache, or syncSources on another replica reads it as a video
+// worth checking for a leader key.
+func TestDiscoveryLoop_EndedPinMappingCleared(t *testing.T) {
+	m, fake := newPinTestManager(t, nil)
+	fake.setNotLive("pinnedVid01", true)
+	state, ctx, cancel := reserveDiscovery(t, m, "UCpin", "pinnedVid01")
+	fake.onCall = func(call string) {
+		if call == "browse" {
+			cancel()
+		}
+	}
+
+	runDiscoveryLoop(m, ctx, state)
+
+	_, err := m.repository.GetChannelVideoMapping(context.Background(), "UCpin")
+	assert.ErrorIs(t, err, redis.Nil, "an ended pin must not be left in the channel-video cache")
+}
+
+// TestDiscoveryLoop_EndedPinProbedOnceAcrossAttempts pins down the fix for the
+// AllChatYouTubeDiscoveryRetryStorm incident on channel UCaSAAa7eQJBi4UoJ6-CRZBg.
+// Its pin had ended, so every attempt spent TWO YouTube requests — the pin /next
+// probe plus the channel browse — where the backoff ladder and the alert's
+// 0.025/sec threshold both assume one. The pin must be probed once and then
+// dropped, leaving a plain browse per attempt.
+func TestDiscoveryLoop_EndedPinProbedOnceAcrossAttempts(t *testing.T) {
+	m, fake := newPinTestManager(t, nil)
+	fake.setNotLive("pinnedVid01", true)
+	state, ctx, cancel := reserveDiscovery(t, m, "UCpin", "pinnedVid01")
+
+	// The channel stays offline, so each attempt ends in the backoff wait. Release
+	// it at once to drive three attempts without waiting out the 10s/20s ladder,
+	// then stop.
+	browses := 0
+	fake.onCall = func(call string) {
+		if call != "browse" {
+			return
+		}
+		browses++
+		if browses >= 3 {
+			cancel()
+			return
+		}
+		select {
+		case state.ResetBackoffChan <- struct{}{}:
+		default:
+		}
+	}
+
+	runDiscoveryLoop(m, ctx, state)
+
+	assert.Equal(t, []string{"continuation:pinnedVid01", "browse", "browse", "browse"}, fake.Calls(),
+		"an ended pin must be probed once; later attempts browse only")
+}
+
+// A pin that fails for a reason that may clear — rate limiting, or a stream that
+// has not started yet — is the case the pin-first path exists for, so it must keep
+// being tried. Only an ended stream is permanent.
+func TestDiscoveryLoop_TransientPinFailureKeepsRetrying(t *testing.T) {
+	m, fake := newPinTestManager(t, nil)
+	fake.setTransientlyUnavailable("pinnedVid01", true)
+	state, ctx, cancel := reserveDiscovery(t, m, "UCpin", "pinnedVid01")
+
+	browses := 0
+	fake.onCall = func(call string) {
+		if call != "browse" {
+			return
+		}
+		browses++
+		if browses >= 2 {
+			cancel()
+			return
+		}
+		select {
+		case state.ResetBackoffChan <- struct{}{}:
+		default:
+		}
+	}
+
+	runDiscoveryLoop(m, ctx, state)
+
+	assert.Equal(t, []string{
+		"continuation:pinnedVid01", "browse",
+		"continuation:pinnedVid01", "browse",
+	}, fake.Calls(), "a pin that may come back must be retried on every attempt")
+}
+
+// The give-up cap is what stops discovery hammering YouTube for an offline
+// channel. It is measured from StartedAt, so a loop restarted by a demand flap
+// (overlay reconnect) must inherit the original start time rather than resetting
+// the hour — otherwise a channel whose overlay reconnects hourly never gives up.
+// This is the second half of the UCaSAAa7eQJBi4UoJ6-CRZBg storm: that channel
+// never logged "Discovery gave up after max duration" while unpinned channels did.
+func TestSyncSources_RestartedDiscoveryKeepsGiveUpDeadline(t *testing.T) {
+	const channelID = "UCflap"
+	ctx := context.Background()
+	sm, smClient := newFakeSourceManager(t)
+	m, _ := newPinTestManager(t, smClient)
+
+	sm.set(&sourcemanager.ActiveSource{ID: "a", OverlayID: "overlay-1", ChannelID: channelID, IsActive: true})
+	m.syncSources(ctx)
+	first := discoveryStateFor(m, channelID)
+	require.NotNil(t, first)
+	originalStart := time.Now().Add(-50 * time.Minute)
+	first.StartedAt = originalStart
+
+	// Demand drops and returns, as an overlay reconnect does.
+	m.UpdateDemandedChannels(map[string]bool{})
+	require.Nil(t, discoveryStateFor(m, channelID), "losing demand cancels discovery")
+	m.UpdateDemandedChannels(map[string]bool{channelID: true})
+	m.syncSources(ctx)
+
+	restarted := discoveryStateFor(m, channelID)
+	require.NotNil(t, restarted, "demand returning restarts discovery")
+	assert.WithinDuration(t, originalStart, restarted.StartedAt, time.Second,
+		"a restart must not reset the give-up deadline, or the 1h cap never elapses")
 }
 
 func TestSyncSources_MixedPinsStable(t *testing.T) {

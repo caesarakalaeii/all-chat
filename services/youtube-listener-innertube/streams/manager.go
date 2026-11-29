@@ -855,7 +855,9 @@ func (m *Manager) startStreamPoller(ctx context.Context, channelID, videoID, ove
 		// cache so discovery will find the new live stream instead of retrying the ended one.
 		// For transient errors (429, network), keep the cache so we retry the same video.
 		errStr := err.Error()
-		if strings.Contains(errStr, "stream may have ended") || strings.Contains(errStr, "isReplay") {
+		if errors.Is(err, innertube.ErrStreamEnded) ||
+			strings.Contains(errStr, "stream may have ended") ||
+			strings.Contains(errStr, "isReplay") {
 			if delErr := m.repository.DeleteChannelVideoMapping(ctx, channelID); delErr != nil {
 				m.logger.Warn("Failed to clear stale video mapping", zap.Error(delErr))
 			}
