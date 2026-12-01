@@ -19,6 +19,7 @@ package poller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -361,6 +362,61 @@ func TestPoller_StreamEnded(t *testing.T) {
 	}
 
 	p.Stop()
+}
+
+// endedRefresher stands in for *innertube.Discovery on the stale-continuation
+// recovery path, reporting the video's stream as finished exactly the way
+// GetInitialContinuation does: innertube.ErrStreamEnded, wrapped with the video
+// ID.
+type endedRefresher struct{}
+
+func (endedRefresher) GetInitialContinuation(ctx context.Context, videoID, channelID string) (string, string, error) {
+	return "", "", fmt.Errorf("video %s: %w", videoID, innertube.ErrStreamEnded)
+}
+
+// A refresh that reports the stream finished must park the poller offline. The
+// classification has to come from errors.Is rather than the error text: the
+// sentinel's message contains neither "stream may have ended" nor "isReplay",
+// so a text-matching check reads a permanently-ended stream as a transient
+// failure and polls it forever.
+func TestPoller_StaleRefreshReportingStreamEndedGoesOffline(t *testing.T) {
+	// A live response carrying no actions: a continuation is present, so the
+	// poller does not read it as offline, but the empty action list is what
+	// makes it decide the continuation has gone stale and reach for the
+	// refresher.
+	live := &innertube.LiveChatResponse{}
+	live.ContinuationContents.LiveChatContinuation.Continuations = []innertube.Continuation{{}}
+	client := &MockClient{
+		responses:     []*innertube.LiveChatResponse{live, live},
+		errors:        []error{nil, nil},
+		continuations: []string{"tok", "tok"},
+		calls:         make(chan struct{}, 8),
+	}
+	p := NewPoller(client, "initial-token", "test-channel", zap.NewNop(), &PollerOptions{
+		Interval:            10 * time.Millisecond,
+		LogLevel:            "info",
+		VideoID:             "vid",
+		Refresher:           endedRefresher{},
+		ZeroActionThreshold: 1,
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := p.Start(ctx); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer p.Stop()
+
+	client.waitForCalls(t, 1, time.Second)
+
+	deadline := time.After(time.Second)
+	for p.state.GetState() != StateOffline {
+		select {
+		case <-deadline:
+			t.Fatalf("state = %v, want offline after the refresh reported the stream ended", p.state.GetState())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 }
 
 func TestPoller_GracefulShutdown(t *testing.T) {
