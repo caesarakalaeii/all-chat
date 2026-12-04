@@ -383,6 +383,32 @@ func main() {
 			var err error
 			isEvent := rawMsg.EventType != "" && rawMsg.EventType != "chat"
 
+			// The overlay's config feeds the 7TV override, the pronoun toggle and the
+			// keyword mask. It is declared here, outside the event/chat branch, because
+			// the mask runs at the shared publish label that `goto publish` jumps to,
+			// and a goto may not jump over a declaration. Loaded lazily and at most once
+			// per overlay per message; on a DB error every feature it drives stays off,
+			// which for the mask means publishing the text uncensored rather than
+			// dropping the message.
+			overlayCfg := router.OverlayConfig{}
+			overlayCfgLoaded := false
+			loadOverlayConfig := func() router.OverlayConfig {
+				if overlayCfgLoaded {
+					return overlayCfg
+				}
+				overlayCfgLoaded = true
+				cfg, cfgErr := overlayRouter.OverlayConfig(ctx, overlay.OverlayID)
+				if cfgErr != nil {
+					log.Debug("Failed to load overlay config, skipping 7TV override, pronouns and keyword masking",
+						zap.String("overlay_id", overlay.OverlayID),
+						zap.Error(cfgErr),
+					)
+					return overlayCfg
+				}
+				overlayCfg = cfg
+				return overlayCfg
+			}
+
 			// Per-overlay event filtering runs BEFORE the event/chat branch, so a disabled event
 			// whose text is the chatter's own message can fall through to the chat path instead of
 			// being discarded. Turning "Watch Streaks" off must suppress the milestone decoration
@@ -527,11 +553,11 @@ func main() {
 						}
 					}
 					// Per-overlay 7TV emote-set override applies to all platforms.
-					if overlayCfg, err := overlayRouter.OverlayConfig(ctx, overlay.OverlayID); err == nil && overlayCfg.SevenTVEmoteSetID != "" {
+					if setID := loadOverlayConfig().SevenTVEmoteSetID; setID != "" {
 						if unified.Metadata == nil {
 							unified.Metadata = make(map[string]interface{})
 						}
-						unified.Metadata["seventv_emote_set_id"] = overlayCfg.SevenTVEmoteSetID
+						unified.Metadata["seventv_emote_set_id"] = setID
 					}
 
 					startEmote := time.Now()
@@ -620,15 +646,9 @@ func main() {
 						unified.Metadata["twitch_channel_hint"] = twitchCh
 					}
 				}
-				// One read of the overlay's config serves the 7TV override here and the
-				// pronoun toggle below. On a DB error both stay off: no override, no lookup.
-				overlayCfg, cfgErr := overlayRouter.OverlayConfig(ctx, overlay.OverlayID)
-				if cfgErr != nil {
-					log.Debug("Failed to load overlay config, skipping 7TV override and pronouns",
-						zap.String("overlay_id", overlay.OverlayID),
-						zap.Error(cfgErr),
-					)
-				}
+				// One read of the overlay's config serves the 7TV override here, the
+				// pronoun toggle below and the keyword mask at the publish label.
+				loadOverlayConfig()
 				// Per-overlay 7TV emote-set override applies to all platforms.
 				if overlayCfg.SevenTVEmoteSetID != "" {
 					if unified.Metadata == nil {
@@ -692,6 +712,16 @@ func main() {
 
 		publish:
 			carryRawFields(unified, rawMsg)
+
+			// Censor blocked keywords before anything downstream sees the message: the
+			// credit-roll capture below, the publish to overlay:{id} that feeds the OBS
+			// overlay, the editor preview, the browser extension and the gateway replay
+			// buffer, and the engagement republish. Every path that produces text has
+			// already loaded this overlay's config, so this reuses it rather than
+			// issuing a second query per message.
+			if unified.Message.Text != "" {
+				maskBlockedKeywords(unified, loadOverlayConfig())
+			}
 
 			// Streamer send-to-all: collapse the per-platform echoes into one combined
 			// message. Reuse the shared group id (so all echoes share an id), attach the
@@ -1117,6 +1147,67 @@ func main() {
 func carryRawFields(unified *models.UnifiedChatMessage, rawMsg *models.RawChatMessage) {
 	unified.IsUpdate = rawMsg.IsUpdate
 	unified.IngestedAt = rawMsg.IngestedAt
+}
+
+// maskBlockedKeywords stars out the overlay's blocked keywords in the message text,
+// when that overlay asked for masking instead of hiding the whole message (#1325).
+// It is a no-op in the default hide mode, which the overlay page still applies
+// client-side.
+//
+// It runs where every path converges, before the message is captured for the credit
+// roll and published, so the OBS overlay, the editor preview, the browser extension
+// and the gateway's replay buffer all see the censored text and none of them has to
+// know the keyword list. Events that carry the chatter's own words (watch streaks,
+// resubs, Super Chats) go through here too.
+func maskBlockedKeywords(unified *models.UnifiedChatMessage, cfg router.OverlayConfig) {
+	if cfg.KeywordAction != router.KeywordActionMask || unified.Message.Text == "" {
+		return
+	}
+	masked, spans := filter.MaskKeywords(unified.Message.Text, cfg.BannedWords)
+	if len(spans) == 0 {
+		return
+	}
+	unified.Message.Text = masked
+	unified.Message.Emotes = dropEmotesInSpans(unified.Message.Emotes, spans)
+}
+
+// dropEmotesInSpans removes every emote occurrence whose index range overlaps a
+// masked span, and the emote itself once it has no occurrence left. An emote left
+// covering starred-out text would render its image over the stars and put the
+// blocked word back on screen as a picture.
+//
+// Emote.Positions are inclusive of their end index; the spans are half-open.
+func dropEmotesInSpans(emotes []models.Emote, spans [][2]int) []models.Emote {
+	kept := make([]models.Emote, 0, len(emotes))
+	for _, emote := range emotes {
+		positions := make([][]int, 0, len(emote.Positions))
+		for _, position := range emote.Positions {
+			if len(position) == 2 && overlapsAnySpan(position[0], position[1], spans) {
+				continue
+			}
+			positions = append(positions, position)
+		}
+		if len(positions) == 0 {
+			continue
+		}
+		emote.Positions = positions
+		kept = append(kept, emote)
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
+}
+
+// overlapsAnySpan reports whether the inclusive range [start, end] touches any of
+// the half-open masked spans.
+func overlapsAnySpan(start, end int, spans [][2]int) bool {
+	for _, span := range spans {
+		if start < span[1] && end >= span[0] {
+			return true
+		}
+	}
+	return false
 }
 
 // getEnvOrDefault gets an environment variable or returns a default value
