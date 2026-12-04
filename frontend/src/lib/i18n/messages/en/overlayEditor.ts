@@ -551,6 +551,9 @@ export const overlayEditor = {
     credits: 'Credits',
     clone: 'Clone',
     cloning: 'Cloning\u2026',
+    // The pencil button in the editor header, and the input it opens.
+    rename: 'Rename overlay',
+    renameLabel: 'Overlay name',
     copyObsUrl: 'Copy OBS URL',
     copiedObsUrl: 'Copied!',
     obsHelpTrigger: 'How do I add this to OBS?',
@@ -1162,6 +1165,7 @@ export const overlayEditor = {
     shareRequestFailed: 'Failed to send share request',
     cloned: 'Overlay cloned',
     cloneFailed: 'Failed to clone overlay',
+    renameFailed: 'Failed to rename overlay',
     // U+2014 em dash, U+2026 ellipsis.
     overlayIdReset: 'Overlay ID reset \u2014 redirecting\u2026',
     overlayIdResetFailed: 'Failed to reset overlay ID',

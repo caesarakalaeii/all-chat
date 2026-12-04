@@ -55,8 +55,14 @@ vi.mock('@/lib/api/shares', () => ({
   sharesApi: { getAcceptedShares: vi.fn().mockResolvedValue([]) },
 }))
 
+// One frozen state object, not a fresh one per render: the page's load effect
+// lists `user` in its deps, so a mock that returns a new object every render
+// re-fetches the overlay on every render and overwrites state the test just
+// changed. The real zustand store returns a stable reference until it is set.
+const authState = vi.hoisted(() => ({ user: { id: 'u1', username: 'streamer' } }))
+
 vi.mock('@/lib/stores/auth-store', () => ({
-  useAuthStore: () => ({ user: { id: 'u1', username: 'streamer' } }),
+  useAuthStore: () => authState,
 }))
 
 vi.mock('@/hooks/useNotificationSocket', () => ({ useNotificationSocket: () => {} }))

@@ -42,11 +42,12 @@
 import { use, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { ChevronLeft, ChevronRight, X, Clipboard, Share2, Puzzle } from 'lucide-react'
+import { ChevronLeft, ChevronRight, X, Clipboard, Pencil, Share2, Puzzle } from 'lucide-react'
 import { useAuthStore } from '@/lib/stores/auth-store'
 import { GoalEditor, ListEditor } from '@/components/overlays/GoalListEditors'
 import { AlertsEditor } from '@/components/overlays/AlertsEditor'
 import { resolveOverlayKind } from '@/lib/utils/overlayKind'
+import { normalizeOverlayName } from '@/lib/utils/overlayName'
 import { overlaysApi } from '@/lib/api/overlays'
 import type { TTSConfigMetadata, ElevenLabsVoice, TestKeyResult } from '@/lib/api/overlays'
 import { startAddSourceReflow } from '@/lib/api/add-source'
@@ -1982,6 +1983,8 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
   const isChatOverlay = overlayKind === 'chat'
   const [sources, setSources] = useState<ChatSource[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  // Draft name while the header's rename input is open; null when it is closed.
+  const [draftName, setDraftName] = useState<string | null>(null)
   const [acceptedShares, setAcceptedShares] = useState<AcceptedShare[]>([])
   const [revokeTarget, setRevokeTarget] = useState<ChatSource | null>(null)
 
@@ -3280,6 +3283,32 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
     }
   }
 
+  /**
+   * Close the rename input, saving the draft if it is a real name and differs
+   * from the one already stored.
+   *
+   * Enter and blur both land here, and Enter blurs the input, so this runs
+   * twice for one keypress — the input is closed first so the second call sees
+   * no draft and does nothing.
+   */
+  async function commitRename() {
+    if (draftName === null || !overlay) return
+    const name = normalizeOverlayName(draftName)
+    setDraftName(null)
+    if (name === null || name === overlay.name) return
+
+    const previous = overlay
+    // Optimistic: the header is the only thing showing the name, and a rename
+    // that lags a round trip reads as a dropped keystroke.
+    setOverlay({ ...overlay, name })
+    try {
+      setOverlay(await overlaysApi.update(id, { name }))
+    } catch {
+      setOverlay(previous)
+      toastManager.add({ title: t('overlayEditor.toasts.renameFailed'), type: 'error' })
+    }
+  }
+
   async function handleSetAsExtensionOverlay() {
     // Optimistic update — show Active state immediately
     setIsPublicForViewers(true)
@@ -3390,7 +3419,44 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
                 <ChevronLeft className="size-4" />
                 {t('overlayEditor.page.back')}
               </Button>
-              <h1 className="text-xl font-bold text-text">{overlay.name}</h1>
+              {draftName === null ? (
+                <div className="flex items-center gap-1">
+                  <h1 className="text-xl font-bold text-text">{overlay.name}</h1>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="px-1"
+                    aria-label={t('overlayEditor.page.rename')}
+                    onClick={() => setDraftName(overlay.name)}
+                  >
+                    <Pencil className="size-4" />
+                  </Button>
+                </div>
+              ) : (
+                /*
+                 * maxLength stops the common overrun early; it is not the
+                 * authority. overlay-manager measures the same 100 against
+                 * len() in BYTES, so a name of accented or CJK characters can
+                 * clear this field and still come back 400 — which lands in
+                 * the catch below as the rename-failed toast.
+                 */
+                <Input
+                  autoFocus
+                  data-testid="overlay-rename-input"
+                  aria-label={t('overlayEditor.page.renameLabel')}
+                  className="h-9 text-xl font-bold"
+                  value={draftName}
+                  maxLength={100}
+                  onChange={(e) => setDraftName(e.target.value)}
+                  onBlur={() => void commitRename()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void commitRename()
+                    // Escape discards: closing the input before the blur it
+                    // triggers is what keeps commitRename from saving it.
+                    if (e.key === 'Escape') setDraftName(null)
+                  }}
+                />
+              )}
               {overlay.description && (
                 <p className="mt-0.5 text-sm text-text-sub">{overlay.description}</p>
               )}
