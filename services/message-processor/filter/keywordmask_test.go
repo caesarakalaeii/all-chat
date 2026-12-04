@@ -63,8 +63,8 @@ func TestMaskKeywords(t *testing.T) {
 			name:      "regex pattern masks the whole match",
 			text:      "buy  followers now",
 			patterns:  []string{`buy\s+followers`},
-			want:      "************* now",
-			wantSpans: [][2]int{{0, 13}},
+			want:      "************** now",
+			wantSpans: [][2]int{{0, 14}},
 		},
 		{
 			name:      "pattern RE2 cannot compile is skipped",
