@@ -139,6 +139,11 @@ export const overlayEditor = {
     addCommonBots: 'Add common bots',
     blockedKeywords: 'Blocked keywords',
     blockedKeywordsPlaceholder: 'Type keyword or regex, press Enter',
+    keywordAction: 'When a keyword matches',
+    keywordActionHide: 'Hide whole message',
+    keywordActionMask: 'Mask the word (****)',
+    keywordActionNote:
+      'Masking happens on the server, so the extension and every overlay see the censored text. Patterns the server cannot compile are left as they are.',
     removeTag: 'Remove {tag}',
     hideCommands: 'Hide bot commands (!)',
     // sectionRegistry.ts duplicates this label so the editor settings search

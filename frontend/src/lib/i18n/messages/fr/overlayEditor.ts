@@ -123,6 +123,11 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     addCommonBots: 'Ajouter les bots courants',
     blockedKeywords: 'Mots-clés bloqués',
     blockedKeywordsPlaceholder: 'Saisissez un mot-clé ou une regex, puis Entrée',
+    keywordAction: 'Quand un mot-clé correspond',
+    keywordActionHide: 'Masquer tout le message',
+    keywordActionMask: 'Censurer le mot (****)',
+    keywordActionNote:
+      "La censure est appliquée sur le serveur : l'extension et tous les overlays reçoivent donc le texte censuré. Les motifs que le serveur ne peut pas compiler sont laissés tels quels.",
     removeTag: 'Retirer {tag}',
     hideCommands: 'Masquer les commandes de bot (!)',
     hideSayHi: 'Masquer les salutations « Dites bonjour » de YouTube',
