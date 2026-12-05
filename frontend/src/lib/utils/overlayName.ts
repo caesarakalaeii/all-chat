@@ -17,10 +17,9 @@
  */
 
 /**
- * Trim an overlay name typed by a user, or `null` when nothing is left to
- * save — the caller leaves the overlay's current name in place. overlay-manager
- * refuses a blank name with 400, so this only saves the round trip; it is not
- * the only guard.
+ * Returns `null` when nothing is left after trimming, and the caller leaves the
+ * overlay's current name in place. overlay-manager refuses a blank name with
+ * 400 regardless, so this only saves the round trip; it is not the only guard.
  */
 export function normalizeOverlayName(input: string): string | null {
   return input.trim() || null

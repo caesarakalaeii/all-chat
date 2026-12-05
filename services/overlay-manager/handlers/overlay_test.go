@@ -532,10 +532,6 @@ func TestOverlayHandler_HandleUpdateOverlay(t *testing.T) {
 	}
 }
 
-// A rename arriving from the editor carries whatever the streamer typed,
-// including the spaces they did not mean to type. Without a trim, "   " passes
-// the model's non-empty check and persists an overlay with a name that renders
-// as nothing anywhere it is listed.
 func TestOverlayHandler_HandleUpdateOverlay_RejectsBlankName(t *testing.T) {
 	userID := uuid.New().String()
 	overlayID := uuid.New().String()

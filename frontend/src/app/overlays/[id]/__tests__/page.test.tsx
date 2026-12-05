@@ -292,8 +292,6 @@ describe('overlay editor rename', () => {
     return (await screen.findByTestId('overlay-rename-input')) as HTMLInputElement
   }
 
-  // The pencil button is the only way in, so the streamer has already aimed at
-  // the name — landing them anywhere but in the field costs a second click.
   it('focuses the input so the streamer can type straight away', async () => {
     const input = await startRenaming()
 
