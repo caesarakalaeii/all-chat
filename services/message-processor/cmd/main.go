@@ -1152,7 +1152,7 @@ func carryRawFields(unified *models.UnifiedChatMessage, rawMsg *models.RawChatMe
 // It is a no-op in the default hide mode, which the overlay page still applies
 // client-side.
 func maskBlockedKeywords(unified *models.UnifiedChatMessage, cfg router.OverlayConfig) {
-	if cfg.KeywordAction != router.KeywordActionMask || unified.Message.Text == "" {
+	if cfg.KeywordAction != router.KeywordActionMask {
 		return
 	}
 	masked, spans := filter.MaskKeywords(unified.Message.Text, cfg.BannedWords)
