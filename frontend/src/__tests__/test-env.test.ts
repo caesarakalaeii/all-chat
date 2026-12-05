@@ -16,20 +16,9 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-/**
- * The runner's own NODE_ENV, which decides which React build gets loaded.
- *
- * React picks its development or production build by reading
- * `process.env.NODE_ENV` at import time, and the production build omits
- * `React.act`. @testing-library/react calls `act` on every render and cleanup,
- * so under NODE_ENV=production every component test in this repo dies on
- * "React.act is not a function" — not on anything the test asserts.
- *
- * The acceptance gates and the nix devShell both export NODE_ENV=production
- * (see frontend/.npmrc, which exists so `npm ci` survives the same thing), so
- * this is not hypothetical. Vitest's `test.env` pins the value for the run
- * regardless of what the surrounding shell exports.
- */
+// Guards the `env: { NODE_ENV: 'test' }` pin in vitest.config.ts, which has the
+// reasoning: a production NODE_ENV loads a React build with no `React.act` and
+// fails every component test in the repo before it asserts anything.
 
 import { describe, expect, it } from 'vitest'
 

@@ -3284,12 +3284,9 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
   }
 
   /**
-   * Close the rename input, saving the draft if it is a real name and differs
-   * from the one already stored.
-   *
    * Enter and blur both land here, and Enter blurs the input, so this runs
-   * twice for one keypress — the input is closed first so the second call sees
-   * no draft and does nothing.
+   * twice for one keypress — the draft is cleared first so the second call
+   * returns early.
    */
   async function commitRename() {
     if (draftName === null || !overlay) return
@@ -3451,8 +3448,8 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
                   onBlur={() => void commitRename()}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') void commitRename()
-                    // Escape discards: closing the input before the blur it
-                    // triggers is what keeps commitRename from saving it.
+                    // Discards: clearing the draft before the blur it triggers
+                    // is what keeps commitRename from saving it.
                     if (e.key === 'Escape') setDraftName(null)
                   }}
                 />

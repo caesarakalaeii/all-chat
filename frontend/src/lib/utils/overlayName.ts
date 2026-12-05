@@ -17,22 +17,11 @@
  */
 
 /**
- * What the editor's rename control does with the text a streamer typed.
- *
- * Kept out of the page component so it can run in the `unit` vitest project,
- * which uses `environment: 'node'` and cannot render React at all.
- */
-
-/**
- * Trim an overlay name typed by a user.
- *
- * @param input raw field value
- * @returns the trimmed name, or `null` when there is nothing left to save —
- *   the caller should then leave the overlay's current name in place. The
- *   overlay-manager refuses a blank name with 400, so this only saves the
- *   round trip; it is not the only guard.
+ * Trim an overlay name typed by a user, or `null` when nothing is left to
+ * save — the caller leaves the overlay's current name in place. overlay-manager
+ * refuses a blank name with 400, so this only saves the round trip; it is not
+ * the only guard.
  */
 export function normalizeOverlayName(input: string): string | null {
-  const trimmed = input.trim()
-  return trimmed === '' ? null : trimmed
+  return input.trim() || null
 }
