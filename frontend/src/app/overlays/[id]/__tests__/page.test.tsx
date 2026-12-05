@@ -294,8 +294,6 @@ describe('overlay editor rename', () => {
 
   // The pencil button is the only way in, so the streamer has already aimed at
   // the name — landing them anywhere but in the field costs a second click.
-  // Focus is moved imperatively rather than with autoFocus, which the
-  // jsx-a11y strict gate (eslint.a11y.config.mjs) rejects outright.
   it('focuses the input so the streamer can type straight away', async () => {
     const input = await startRenaming()
 

@@ -551,7 +551,6 @@ export const overlayEditor = {
     credits: 'Credits',
     clone: 'Clone',
     cloning: 'Cloning\u2026',
-    // The pencil button in the editor header, and the input it opens.
     rename: 'Rename overlay',
     renameLabel: 'Overlay name',
     copyObsUrl: 'Copy OBS URL',
