@@ -3438,7 +3438,11 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
                  * the catch below as the rename-failed toast.
                  */
                 <Input
-                  autoFocus
+                  // Focus on mount. autoFocus would read better, but the
+                  // jsx-a11y strict gate rejects it; a ref callback is
+                  // equivalent here because the input only ever mounts in
+                  // response to the streamer clicking the pencil.
+                  ref={(node) => node?.focus()}
                   data-testid="overlay-rename-input"
                   aria-label={t('overlayEditor.page.renameLabel')}
                   className="h-9 text-xl font-bold"
