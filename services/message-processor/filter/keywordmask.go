@@ -25,12 +25,11 @@ import (
 	"unicode/utf8"
 )
 
-// maskedPatterns caches the compiled form of every blocked-keyword pattern seen so
-// far, keyed by the pattern string. Masking runs on every message of every overlay
-// that turns it on, and the keyword list changes only when a streamer edits it, so
-// compiling per message would be pure waste. A failed compile is cached as a nil
-// entry so a bad pattern is not re-parsed on every message either.
-var maskedPatterns sync.Map // string -> *regexp.Regexp (nil when the pattern does not compile)
+// maskedPatterns caches compiled blocked-keyword patterns by pattern string. Masking
+// runs on every message of every overlay that turns it on, and the keyword list changes
+// only when a streamer edits it, so compiling per message would be pure waste. A failed
+// compile is cached as a nil entry so a bad pattern is not re-parsed on every message.
+var maskedPatterns sync.Map // string -> *regexp.Regexp
 
 // MaskKeywords replaces every match of every pattern in text with one '*' per rune
 // of the matched text, and returns the masked text together with the byte spans it

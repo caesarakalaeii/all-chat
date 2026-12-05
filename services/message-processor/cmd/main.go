@@ -389,6 +389,7 @@ func main() {
 			// goto may not jump over a declaration. Loaded at most once per overlay per
 			// message; on a DB error every feature it drives stays off, which for the
 			// mask means publishing the text uncensored rather than dropping the message.
+			// This closure is the one read of the config shared by all three.
 			overlayCfg := router.OverlayConfig{}
 			overlayCfgLoaded := false
 			loadOverlayConfig := func() router.OverlayConfig {
@@ -645,8 +646,6 @@ func main() {
 						unified.Metadata["twitch_channel_hint"] = twitchCh
 					}
 				}
-				// One read of the overlay's config serves the 7TV override here, the
-				// pronoun toggle below and the keyword mask at the publish label.
 				loadOverlayConfig()
 				// Per-overlay 7TV emote-set override applies to all platforms.
 				if overlayCfg.SevenTVEmoteSetID != "" {
@@ -713,10 +712,10 @@ func main() {
 			carryRawFields(unified, rawMsg)
 
 			// Censor blocked keywords before anything downstream sees the message: the
-			// credit-roll capture below, the publish to overlay:{id} that feeds the OBS
-			// overlay, the editor preview, the browser extension and the gateway replay
-			// buffer, and the engagement republish. Guarded on the text so a system-only
-			// event (a raid, a follow) does not pay for a config read it cannot use.
+			// credit-roll capture, the publish to overlay:{id} feeding the OBS overlay,
+			// the editor preview, the extension, the gateway replay buffer and the
+			// engagement republish all read it after this point. Guarded on the text so a
+			// system-only event (a raid, a follow) does not pay for a config read.
 			if unified.Message.Text != "" {
 				maskBlockedKeywords(unified, loadOverlayConfig())
 			}
