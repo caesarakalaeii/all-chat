@@ -385,6 +385,10 @@ export const EDITOR_SECTIONS: EditorSection[] = [
     entries: [
       { label: 'Blocked usernames', keywords: 'banned users block ignore mute bot' },
       { label: 'Blocked keywords', keywords: 'banned words filter profanity swear' },
+      {
+        label: 'When a keyword matches',
+        keywords: 'mask hide censor star asterisk blocked keyword action',
+      },
       { label: 'Hide bot commands (!)', keywords: 'exclamation prefix commands nightbot' },
       // Label duplicated from FilterGroup's SAY_HI_TOGGLE_LABEL rather than
       // imported: this registry is plain data with no component imports, and
