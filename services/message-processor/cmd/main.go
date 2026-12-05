@@ -384,12 +384,11 @@ func main() {
 			isEvent := rawMsg.EventType != "" && rawMsg.EventType != "chat"
 
 			// The overlay's config feeds the 7TV override, the pronoun toggle and the
-			// keyword mask. It is declared here, outside the event/chat branch, because
-			// the mask runs at the shared publish label that `goto publish` jumps to,
-			// and a goto may not jump over a declaration. Loaded lazily and at most once
-			// per overlay per message; on a DB error every feature it drives stays off,
-			// which for the mask means publishing the text uncensored rather than
-			// dropping the message.
+			// keyword mask. Declared here, outside the event/chat branch, because the
+			// mask runs at the shared publish label that `goto publish` jumps to, and a
+			// goto may not jump over a declaration. Loaded at most once per overlay per
+			// message; on a DB error every feature it drives stays off, which for the
+			// mask means publishing the text uncensored rather than dropping the message.
 			overlayCfg := router.OverlayConfig{}
 			overlayCfgLoaded := false
 			loadOverlayConfig := func() router.OverlayConfig {
@@ -716,9 +715,8 @@ func main() {
 			// Censor blocked keywords before anything downstream sees the message: the
 			// credit-roll capture below, the publish to overlay:{id} that feeds the OBS
 			// overlay, the editor preview, the browser extension and the gateway replay
-			// buffer, and the engagement republish. Every path that produces text has
-			// already loaded this overlay's config, so this reuses it rather than
-			// issuing a second query per message.
+			// buffer, and the engagement republish. Guarded on the text so a system-only
+			// event (a raid, a follow) does not pay for a config read it cannot use.
 			if unified.Message.Text != "" {
 				maskBlockedKeywords(unified, loadOverlayConfig())
 			}
@@ -1153,12 +1151,6 @@ func carryRawFields(unified *models.UnifiedChatMessage, rawMsg *models.RawChatMe
 // when that overlay asked for masking instead of hiding the whole message (#1325).
 // It is a no-op in the default hide mode, which the overlay page still applies
 // client-side.
-//
-// It runs where every path converges, before the message is captured for the credit
-// roll and published, so the OBS overlay, the editor preview, the browser extension
-// and the gateway's replay buffer all see the censored text and none of them has to
-// know the keyword list. Events that carry the chatter's own words (watch streaks,
-// resubs, Super Chats) go through here too.
 func maskBlockedKeywords(unified *models.UnifiedChatMessage, cfg router.OverlayConfig) {
 	if cfg.KeywordAction != router.KeywordActionMask || unified.Message.Text == "" {
 		return

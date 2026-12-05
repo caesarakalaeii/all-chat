@@ -17,8 +17,9 @@
 package filter
 
 import (
+	"cmp"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -104,11 +105,8 @@ func compilePattern(pattern string) *regexp.Regexp {
 // patterns that both match the same text produce one run of stars rather than two
 // overlapping writes.
 func mergeSpans(spans [][2]int) [][2]int {
-	sort.Slice(spans, func(i, j int) bool {
-		if spans[i][0] != spans[j][0] {
-			return spans[i][0] < spans[j][0]
-		}
-		return spans[i][1] < spans[j][1]
+	slices.SortFunc(spans, func(a, b [2]int) int {
+		return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
 	})
 
 	merged := spans[:1]

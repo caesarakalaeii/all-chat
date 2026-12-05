@@ -180,8 +180,6 @@ export function FilterGroup({ filterSettings, onChange }: FilterGroupProps): Rea
         <label htmlFor="keyword-action" className="mt-2 mb-1 block text-sm text-text-sub">
           {t('overlayEditor.filters.keywordAction')}
         </label>
-        {/* Absent reads as 'hide', the behaviour of every overlay saved before
-            this control existed. */}
         <select
           id="keyword-action"
           data-testid="keyword-action-select"
