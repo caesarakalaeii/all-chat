@@ -82,6 +82,13 @@ describe('searchSettings', () => {
     expect(labels).toContain('Show platform badge')
   })
 
+  // A control the registry does not list cannot be reached through the editor's
+  // settings search, which is how most people find a setting they half remember.
+  it('finds the keyword action by its label and by "mask"', () => {
+    expect(searchSettings('when a keyword matches')[0]?.entry?.label).toBe('When a keyword matches')
+    expect(searchSettings('mask').map((h) => h.entry?.label)).toContain('When a keyword matches')
+  })
+
   it('finds visibility toggles via synonym keywords ("remove")', () => {
     const hits = searchSettings('remove')
     const sections = hits.map((h) => h.section.id)

@@ -63,6 +63,55 @@ func rawJSON(s string) []byte {
 	return []byte(s)
 }
 
+// filter_settings is free-form JSONB written by the overlay editor, so the chat path
+// has to survive whatever is in there: a missing key, a null, a value of the wrong
+// shape. Anything it cannot read as a list of patterns means no keywords to mask.
+func TestBannedWords(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string // raw JSON value; "" = key absent
+		want []string
+	}{
+		{"key absent", "", nil},
+		{"json null", "null", nil},
+		{"empty list", "[]", nil},
+		{"list of patterns", `["spam", "buy\\s+followers"]`, []string{"spam", `buy\s+followers`}},
+		{"not a list", `"spam"`, nil},
+		{"list of non-strings", "[1, 2]", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, bannedWords(rawJSON(tc.raw)))
+		})
+	}
+}
+
+// keyword_action decides whether a keyword match hides the whole message (today's
+// behaviour) or only stars out the match. Everything that is not exactly "mask"
+// resolves to "hide", so overlays saved before this setting existed are unchanged.
+func TestKeywordAction(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string // value of filter_settings ->> 'keyword_action'; "" = key absent
+		want string
+	}{
+		{"key absent", "", KeywordActionHide},
+		{"hide", "hide", KeywordActionHide},
+		{"mask", "mask", KeywordActionMask},
+		{"unknown value", "redact", KeywordActionHide},
+		{"wrong case", "MASK", KeywordActionHide},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var raw *string
+			if tc.raw != "" {
+				raw = &tc.raw
+			}
+			assert.Equal(t, tc.want, keywordAction(raw))
+		})
+	}
+}
+
 // TestOverlayConfigAgainstPostgres runs the real query and scan against Postgres, so the
 // JSON paths and the jsonb-to-[]byte scan are proven, not just the resolution above.
 // PR CI runs -short and has no database; run it with TEST_DATABASE_URL pointing at a
@@ -91,6 +140,7 @@ func TestOverlayConfigAgainstPostgres(t *testing.T) {
 		overlay_id UUID NOT NULL UNIQUE,
 		display_settings JSONB DEFAULT '{}'::jsonb,
 		visual_settings JSONB NOT NULL DEFAULT '{}'::jsonb,
+		filter_settings JSONB DEFAULT '{}'::jsonb,
 		seventv_emote_set_id TEXT
 	)`)
 	require.NoError(t, err)
@@ -102,14 +152,18 @@ func TestOverlayConfigAgainstPostgres(t *testing.T) {
 		visualOn    = "00000000-0000-0000-0000-000000000004"
 		nullDisplay = "00000000-0000-0000-0000-000000000005"
 		noRow       = "00000000-0000-0000-0000-000000000006"
+		masking     = "00000000-0000-0000-0000-000000000007"
+		hidingWords = "00000000-0000-0000-0000-000000000008"
 	)
-	_, err = pool.Exec(ctx, `INSERT INTO overlay_configs (overlay_id, display_settings, visual_settings, seventv_emote_set_id) VALUES
-		($1, '{}', '{}', NULL),
-		($2, '{"show_pronouns": false}', '{"fontSize": "14px"}', '01ABC'),
-		($3, '{"show_pronouns": true}', '{"showPronouns": "none"}', NULL),
-		($4, '{"show_pronouns": false}', '{"showPronouns": "inline"}', NULL),
-		($5, NULL, '{}', NULL)`,
-		defaults, displayOff, visualNone, visualOn, nullDisplay)
+	_, err = pool.Exec(ctx, `INSERT INTO overlay_configs (overlay_id, display_settings, visual_settings, filter_settings, seventv_emote_set_id) VALUES
+		($1, '{}', '{}', '{}', NULL),
+		($2, '{"show_pronouns": false}', '{"fontSize": "14px"}', '{}', '01ABC'),
+		($3, '{"show_pronouns": true}', '{"showPronouns": "none"}', '{}', NULL),
+		($4, '{"show_pronouns": false}', '{"showPronouns": "inline"}', '{}', NULL),
+		($5, NULL, '{}', NULL, NULL),
+		($6, '{}', '{}', '{"banned_words": ["spam", "scam"], "keyword_action": "mask"}', NULL),
+		($7, '{}', '{}', '{"banned_words": ["spam"]}', NULL)`,
+		defaults, displayOff, visualNone, visualOn, nullDisplay, masking, hidingWords)
 	require.NoError(t, err)
 
 	r := NewRouter(NewRepository(pool), zap.NewNop())
@@ -117,12 +171,22 @@ func TestOverlayConfigAgainstPostgres(t *testing.T) {
 		overlayID string
 		want      OverlayConfig
 	}{
-		{defaults, OverlayConfig{ShowPronouns: true}},
-		{displayOff, OverlayConfig{SevenTVEmoteSetID: "01ABC", ShowPronouns: false}},
-		{visualNone, OverlayConfig{ShowPronouns: false}},
-		{visualOn, OverlayConfig{ShowPronouns: true}},
-		{nullDisplay, OverlayConfig{ShowPronouns: true}},
-		{noRow, OverlayConfig{ShowPronouns: true}},
+		{defaults, OverlayConfig{ShowPronouns: true, KeywordAction: KeywordActionHide}},
+		{displayOff, OverlayConfig{SevenTVEmoteSetID: "01ABC", ShowPronouns: false, KeywordAction: KeywordActionHide}},
+		{visualNone, OverlayConfig{ShowPronouns: false, KeywordAction: KeywordActionHide}},
+		{visualOn, OverlayConfig{ShowPronouns: true, KeywordAction: KeywordActionHide}},
+		{nullDisplay, OverlayConfig{ShowPronouns: true, KeywordAction: KeywordActionHide}},
+		{noRow, OverlayConfig{ShowPronouns: true, KeywordAction: KeywordActionHide}},
+		{masking, OverlayConfig{
+			ShowPronouns:  true,
+			BannedWords:   []string{"spam", "scam"},
+			KeywordAction: KeywordActionMask,
+		}},
+		{hidingWords, OverlayConfig{
+			ShowPronouns:  true,
+			BannedWords:   []string{"spam"},
+			KeywordAction: KeywordActionHide,
+		}},
 	}
 	for _, tc := range cases {
 		got, err := r.OverlayConfig(ctx, tc.overlayID)

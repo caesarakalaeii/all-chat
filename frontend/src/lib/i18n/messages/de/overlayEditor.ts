@@ -123,6 +123,11 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     addCommonBots: 'Übliche Bots hinzufügen',
     blockedKeywords: 'Blockierte Schlüsselwörter',
     blockedKeywordsPlaceholder: 'Schlüsselwort oder RegEx eingeben, Enter drücken',
+    keywordAction: 'Wenn ein Schlüsselwort passt',
+    keywordActionHide: 'Ganze Nachricht ausblenden',
+    keywordActionMask: 'Wort unkenntlich machen (****)',
+    keywordActionNote:
+      'Das Unkenntlichmachen passiert auf dem Server, die Erweiterung und alle Overlays sehen also den zensierten Text. Muster, die der Server nicht übersetzen kann, bleiben unverändert.',
     removeTag: '{tag} entfernen',
     hideCommands: 'Bot-Befehle ausblenden (!)',
     hideSayHi: 'YouTube-„said hi“-Grußnachrichten ausblenden',

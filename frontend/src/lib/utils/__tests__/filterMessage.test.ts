@@ -99,6 +99,37 @@ describe('shouldFilterMessage', () => {
     expect(shouldFilterMessage(makeMsg(), settings)).toBe(false)
   })
 
+  // keyword_action — in mask mode the message-processor has already starred the
+  // keyword out server-side, so hiding here would throw away a message the
+  // streamer asked to keep. Only the keyword step is skipped; a match that is
+  // only in the raw text the server could not mask (a JS-only regex) simply
+  // shows through, which is the documented trade-off of masking in RE2.
+  it('does not hide a keyword match when keyword_action is "mask"', () => {
+    const settings: FilterSettings = { banned_words: ['spam'], keyword_action: 'mask' }
+    expect(shouldFilterMessage(makeMsg({ text: 'pure spam here' }), settings)).toBe(false)
+  })
+
+  it('hides a keyword match when keyword_action is "hide"', () => {
+    const settings: FilterSettings = { banned_words: ['spam'], keyword_action: 'hide' }
+    expect(shouldFilterMessage(makeMsg({ text: 'pure spam here' }), settings)).toBe(true)
+  })
+
+  it('hides a keyword match when keyword_action is absent', () => {
+    const settings: FilterSettings = { banned_words: ['spam'] }
+    expect(shouldFilterMessage(makeMsg({ text: 'pure spam here' }), settings)).toBe(true)
+  })
+
+  it('still applies the other filters in mask mode', () => {
+    const settings: FilterSettings = {
+      banned_words: ['spam'],
+      keyword_action: 'mask',
+      banned_users: ['nightbot'],
+      hide_commands: true,
+    }
+    expect(shouldFilterMessage(makeMsg({ username: 'nightbot' }), settings)).toBe(true)
+    expect(shouldFilterMessage(makeMsg({ text: '!lurk' }), settings)).toBe(true)
+  })
+
   // hide_commands — messages starting with !
   it('returns true when hide_commands is true and message text starts with "!"', () => {
     const settings: FilterSettings = { hide_commands: true }
