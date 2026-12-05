@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/caesar/all-chat/services/overlay-manager/models"
 	"github.com/caesar/all-chat/shared/featuregates"
@@ -242,7 +243,11 @@ func (h *OverlayHandler) HandleUpdateOverlay(c *gin.Context) {
 
 	// Update fields if provided
 	if req.Name != nil {
-		overlay.Name = *req.Name
+		// Trim before validating: the rename control in the editor sends what the
+		// streamer typed, and "   " would otherwise clear the name past the
+		// model's non-empty check. Validate() rejects the empty result below,
+		// along with anything over the 100-character limit create enforces.
+		overlay.Name = strings.TrimSpace(*req.Name)
 	}
 	if req.Description != nil {
 		overlay.Description = *req.Description
