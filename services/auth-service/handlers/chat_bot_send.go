@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -467,21 +468,28 @@ func (h *ChatSendHandler) sendCustomBotKickMessage(ctx context.Context, acct *re
 	if err != nil {
 		return err
 	}
-
-	reqBody := map[string]interface{}{
-		"type":                "user",
-		"content":             message,
-		"broadcaster_user_id": broadcasterID,
-	}
-	bodyBytes, err := json.Marshal(reqBody)
+	bodyBytes, err := kickUserChatBody(broadcasterID, message)
 	if err != nil {
-		return fmt.Errorf("failed to marshal request body: %w", err)
+		return err
 	}
 	return h.postKickChat(ctx, acct.AccessToken, bodyBytes)
 }
 
-// postKickChat performs the POST /public/v1/chat call shared by the two Kick
-// bot flavours; only the body and the presenting token differ.
+// kickUserChatBody builds the type=user body for POST /public/v1/chat. Kick types
+// broadcaster_user_id as an integer and answers a JSON string with 400 "Invalid
+// request" (#1188), while we store the id as text. An id that is not a number
+// cannot address a channel; reconnecting Kick stores the numeric id again, hence
+// reauth_required.
+func kickUserChatBody(broadcasterID, message string) ([]byte, error) {
+	id, err := strconv.ParseInt(broadcasterID, 10, 64)
+	if err != nil {
+		return nil, &streamerSendError{kind: sendErrReauth, msg: fmt.Sprintf("kick broadcaster id %q is not numeric; reconnect Kick", broadcasterID)}
+	}
+	return json.Marshal(map[string]any{"type": "user", "content": message, "broadcaster_user_id": id})
+}
+
+// postKickChat performs the POST /public/v1/chat call shared by the streamer send
+// and the two Kick bot flavours; only the body and the presenting token differ.
 func (h *ChatSendHandler) postKickChat(ctx context.Context, accessToken string, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"https://api.kick.com/public/v1/chat", strings.NewReader(string(body)))
