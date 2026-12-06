@@ -136,6 +136,32 @@ func TestMaskBlockedKeywords(t *testing.T) {
 	})
 }
 
+// The live path asks this before it loads the overlay config. A wrong "no" leaves
+// viewer text in clear. A wrong "yes" costs a Postgres read per overlay on follows,
+// like aggregates and deletions, which are frequent and carry nothing to mask.
+func TestHasTextToMask(t *testing.T) {
+	event := func(metadata map[string]interface{}) *models.EventInfo {
+		return &models.EventInfo{Metadata: metadata}
+	}
+	cases := []struct {
+		name    string
+		message *models.UnifiedChatMessage
+		want    bool
+	}{
+		{"text only", &models.UnifiedChatMessage{Message: models.MessageInfo{Text: "hello"}}, true},
+		{"metadata only", &models.UnifiedChatMessage{Event: event(map[string]interface{}{"user_input": "hello"})}, true},
+		{"neither", &models.UnifiedChatMessage{Event: event(map[string]interface{}{"user_input": "", "reward_title": "Hydrate"})}, false},
+		{"no event", &models.UnifiedChatMessage{}, false},
+		{"no metadata", &models.UnifiedChatMessage{Event: event(nil)}, false},
+		{"value that is not a string", &models.UnifiedChatMessage{Event: event(map[string]interface{}{"user_input": 42})}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, hasTextToMask(tc.message))
+		})
+	}
+}
+
 // Emote positions are byte offsets into the text. A star is one byte and the character
 // it replaces can be up to four, so masking a keyword with such characters moves
 // everything after it, and an emote left on its old offsets draws over the wrong text.
