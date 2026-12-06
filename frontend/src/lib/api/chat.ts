@@ -66,7 +66,8 @@ export type StreamerSendResponse = SingleSendResponse | SendToAllResponse
  * Error body shape carried on a non-2xx response (`ApiError.data`). `error` is
  * the discriminant: `missing_scope` (403) and `reauth_required` (401) get
  * special UI; others (`not_live` 422, rate-limit 429 with `retry_after_seconds`,
- * 502, …) surface inline.
+ * `send_failed` 422 when the platform rejected the message or 503 when it could
+ * not be reached, …) surface inline.
  */
 export interface SendErrorBody {
   error: string

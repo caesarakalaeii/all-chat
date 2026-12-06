@@ -218,6 +218,10 @@ Add-source and the advanced-controls re-consent (`GET /api/v1/auth/kick/moderati
 
 For an account whose login is **not** Kick, the Kick credential lives in `kick_oauth_tokens`, never on the `users` row (which holds the login platform's token). The streamer send endpoint (`POST /api/v1/auth/chat/send`) uses that linked credential, the newest row carrying `chat:write`, and refreshes it in place when it is within 5 minutes of expiry.
 
+Every `type=user` send to Kick (streamer, viewer, custom bot) carries `broadcaster_user_id` as a JSON **number**: Kick types it as an integer and answers a string with 400 "Invalid request". The id is stored as text and parsed in `kickUserChatBody`; an id that is not numeric is refused as `reauth_required` without calling Kick.
+
+A failed single-platform send answers JSON `{ "error", "platform" }`, plus `details` where there is something to say; `streamerSendHTTPResponse` in `handlers/chat_send.go` holds the full mapping. It never answers 502 or 504, because Cloudflare replaces the body of an origin 502/504 with its own HTML page and the monitor then has nothing to show. A platform 401 is `reauth_required` (401) and a platform 403 is `missing_scope` (403). Any other platform 4xx is `send_failed` with 422, and `details` carries the platform's own message as one line of at most 200 characters. A platform 5xx or a network failure is `send_failed` with 503. A send to `platform: "all"` reports failures per platform as `error_kind` in a 200 response (ADR-0024). The viewer send (`POST /api/v1/auth/viewer/chat/send`) classifies by error text only (`classifySendError`) and answers 503 for everything it cannot classify, a platform 4xx included.
+
 ### Token Management
 
 ```bash
@@ -577,7 +581,7 @@ the channel's chat settings, an unverified sender) with 200 and `is_sent=false`;
 Helix send treats that as a failure with `error_kind` `message_dropped` and logs the
 `drop_reason`. Kick: All-Chat Bot posts with the streamer's own Kick
 token and `type=bot`; a custom bot posts with the bot account's own token and
-`type=user` addressed to the streamer's Kick id. The streamer's Kick token and id
+`type=user` addressed to the streamer's Kick id, sent as a JSON number. The streamer's Kick token and id
 come from the users row for a Kick-login account and from the linked
 `kick_oauth_tokens` row (with `chat:write`) for everyone else, the same resolution
 the streamer send uses; without one, Kick is skipped. YouTube: `liveChatMessages.insert`
