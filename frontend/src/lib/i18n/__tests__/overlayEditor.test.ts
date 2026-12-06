@@ -1112,7 +1112,7 @@ describe('credit roll settings copy', () => {
     )
     expect(t('overlayEditor.credits.restartDelayLabel')).toBe('Pause Before Restart (seconds)')
     expect(t('overlayEditor.credits.restartDelayHint')).toBe(
-      'How long the end of the roll stays on screen before it starts over (0-3600 seconds).'
+      'How long the end of the roll stays on screen before it starts over (0-3600 seconds). The roll never starts over before the display duration is up: lower that if a short pause changes nothing.'
     )
     expect(t('overlayEditor.credits.opacityLabel')).toBe('Background Opacity (0-1)')
   })
