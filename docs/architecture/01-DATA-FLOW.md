@@ -134,9 +134,12 @@ message is published (`maskBlockedKeywords` in
 `services/message-processor/cmd/main.go`), so every reader of `overlay:{id}`
 receives the censored text. It covers `message.text`, the Twitch redemption
 text repeated in `event.metadata.user_input`, and overlay-editor test messages.
-Usernames, badges and streamer-written text stay as they are. The default,
-`hide`, changes nothing here: the overlay page drops the message client-side.
-The alert-processor does not apply it. Details:
+`message.text` is masked whoever wrote it, including the "Redeemed <reward
+title>" text of a redemption without viewer input. Usernames, badges, the event
+value pill and the other event metadata fields (`reward_title`, Twitch
+`system_message`) stay as they are. The default, `hide`, changes nothing here:
+the overlay page drops the message client-side. The alert-processor and the
+test-stream generator do not apply it. Details:
 `services/message-processor/README.md`.
 
 ## Failure handling
@@ -145,8 +148,9 @@ The alert-processor does not apply it. Details:
   (`services/alert-processor/consumer/consumer.go`; message-processor similar).
 - **Rejects**: write to `chat:dlq`, do not re-enqueue.
 - **Old messages**: entries older than 60s are dropped (`MESSAGE_AGE_CUTOFF_SECONDS`).
-- **Publish failures**: bounded retry per overlay; partial failures logged
-  (`services/message-processor/publisher/pubsub_publisher.go`).
+- **Publish failures**: bounded retry per overlay
+  (`services/message-processor/publisher/pubsub_publisher.go`); an overlay whose
+  publish still fails is logged and skipped, the others still get the message.
 - **Stream lag**: exported as `processor_stream_lag_seconds`
   (`shared/metrics/processor.go`).
 - **Ring buffer**: each listener buffers XADD payloads in-process and retries
