@@ -1015,7 +1015,7 @@ func main() {
 			}
 		}
 
-		if err := pubsubPublisher.Publish(ctx, req.OverlayID, msg); err != nil {
+		if err := publishMockMessage(ctx, pubsubPublisher, overlayRouter.OverlayConfig, msg); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to publish mock message"})
 			return
 		}
@@ -1199,6 +1199,21 @@ func overlapsAnySpan(start, end int, spans [][2]int) bool {
 		}
 	}
 	return false
+}
+
+// publishMockMessage publishes an overlay-editor test message masked like live chat,
+// so a streamer trying out a keyword sees what viewers will see (#1325). An unreadable
+// config publishes it uncensored, the choice the live path makes too.
+func publishMockMessage(
+	ctx context.Context,
+	pub *publisher.PubSubPublisher,
+	loadConfig func(context.Context, string) (router.OverlayConfig, error),
+	msg *models.UnifiedChatMessage,
+) error {
+	if cfg, err := loadConfig(ctx, msg.OverlayID); err == nil {
+		maskBlockedKeywords(msg, cfg)
+	}
+	return pub.Publish(ctx, msg.OverlayID, msg)
 }
 
 // getEnvOrDefault gets an environment variable or returns a default value
