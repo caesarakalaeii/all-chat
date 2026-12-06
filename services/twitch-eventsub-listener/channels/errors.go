@@ -27,6 +27,12 @@ import "errors"
 // streamer: re-consenting cannot fix a Twitch outage.
 var ErrChatScopesMissing = errors.New("chat scopes missing")
 
+// ErrUserNotFound is what a UserIDResolver wraps when Twitch answered and knows no user with
+// that login (deleted or renamed account). It is the only resolve failure that says something
+// about the login itself; anything else (401, 429, 5xx, network) is about Twitch or the app
+// token and says nothing about whether the channel exists.
+var ErrUserNotFound = errors.New("twitch user not found")
+
 // errChatScopesMissingMessage is the overlay-visible hint published with the
 // "offline" platform:status for a channel whose chat-scope grant is gone. It names
 // OAuth so the frontend's auth-detection (PlatformStatusIndicators renders the red

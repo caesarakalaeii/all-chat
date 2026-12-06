@@ -32,6 +32,7 @@ import (
 	"github.com/caesar/all-chat/shared/listener"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 // recordingCallback records the (broadcasterID, action) pairs the manager invokes, in order.
@@ -276,19 +277,69 @@ func TestResolveBroadcasterID_CachesPositive(t *testing.T) {
 	}
 }
 
-// TestResolveBroadcasterID_NegativeCache verifies an unresolvable login (deleted account)
-// is negatively cached, so it isn't re-resolved every sync.
-func TestResolveBroadcasterID_NegativeCache(t *testing.T) {
-	r := &countingResolver{err: errors.New("user not found")}
+// ageNegativeCache moves a login's negative-cache entry d into the past, standing in for d of
+// wall-clock time since the failed resolve.
+func ageNegativeCache(m *Manager, login string, d time.Duration) {
+	m.resolveMu.Lock()
+	defer m.resolveMu.Unlock()
+	m.resolveNeg[login] = m.resolveNeg[login].Add(-d)
+}
+
+// Twitch answering "no such user" is a fact about the login (deleted or renamed account), so it
+// stays cached for the full resolveNegativeTTL instead of costing a Helix call every sync.
+func TestResolveBroadcasterID_UserNotFoundCachedForAnHour(t *testing.T) {
+	r := &countingResolver{err: fmt.Errorf("%w: deleteduser", ErrUserNotFound)}
 	m := NewManager(nil, zap.NewNop(), r, nil, time.Minute)
+	resolve := func() {
+		t.Helper()
+		if _, err := m.resolveBroadcasterID(context.Background(), "deleteduser"); err == nil {
+			t.Fatal("expected an error for a login Twitch does not know")
+		}
+	}
+
+	resolve()
+	ageNegativeCache(m, "deleteduser", 59*time.Minute)
+	resolve()
+	if got := r.calls.Load(); got != 1 {
+		t.Fatalf("resolver called %d times within the hour, want 1 (negative cache)", got)
+	}
+
+	ageNegativeCache(m, "deleteduser", 2*time.Minute)
+	resolve()
+	if got := r.calls.Load(); got != 2 {
+		t.Fatalf("resolver called %d times after the hour, want 2 (the entry expires)", got)
+	}
+}
+
+// On 2026-11-03 Twitch rejected the app token for hours, and every channel added in that window
+// stayed unresolvable for an hour after each attempt, with nothing above debug in the logs. A
+// failure that says nothing about the login (401, 429, 5xx, network) must be retried as soon as
+// Helix answers again. It must still not be retried on every call: the resolve runs once per
+// source row per sync, and a sync also fires on every demand change.
+func TestResolveBroadcasterID_TransientErrorRetriedAfterShortBackoff(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	r := &countingResolver{err: errors.New("API returned status 401: invalid OAuth token")}
+	m := NewManager(nil, zap.New(core), r, nil, time.Minute)
+	ctx := context.Background()
 
 	for i := 0; i < 3; i++ {
-		if _, err := m.resolveBroadcasterID(context.Background(), "deleteduser"); err == nil {
+		if _, err := m.resolveBroadcasterID(ctx, "newchannel"); err == nil {
 			t.Fatalf("expected error on resolve %d", i)
 		}
 	}
 	if got := r.calls.Load(); got != 1 {
-		t.Fatalf("resolver called %d times, want 1 (negative cache)", got)
+		t.Fatalf("resolver called %d times back to back, want 1 (an outage must not become a Helix hot loop)", got)
+	}
+	warns := logs.FilterField(zap.String("channel", "newchannel")).All()
+	if len(warns) != 1 || !strings.Contains(fmt.Sprint(warns[0].ContextMap()["error"]), "status 401") {
+		t.Errorf("want one warning naming the channel and the cause, got %v", warns)
+	}
+
+	r.id, r.err = "12345", nil
+	ageNegativeCache(m, "newchannel", 2*time.Minute)
+	id, err := m.resolveBroadcasterID(ctx, "newchannel")
+	if err != nil || id != "12345" {
+		t.Fatalf("two minutes after a transient failure: id=%q err=%v, want 12345 (only \"no such user\" is cached for resolveNegativeTTL)", id, err)
 	}
 }
 

@@ -18,6 +18,8 @@ package eventsub
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -26,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caesar/all-chat/services/twitch-eventsub-listener/channels"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
@@ -287,4 +290,37 @@ func TestEvictAppTokenIgnoresStaleToken(t *testing.T) {
 
 	sm.evictAppToken("current")
 	require.Empty(t, sm.accessToken)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The channel manager caches "no such user" for an hour and retries every other failure within
+// minutes, so the two must be told apart here. Only an empty 200 is Twitch saying the login does
+// not exist; a rejected app token or a Helix outage says nothing about the channel.
+func TestGetUserIDByLogin_OnlyEmptyResultIsUserNotFound(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   int
+		body     string
+		notFound bool
+	}{
+		{"no such user", http.StatusOK, `{"data":[]}`, true},
+		{"app token rejected", http.StatusUnauthorized, `{"status":401,"message":"Invalid OAuth token"}`, false},
+		{"helix unavailable", http.StatusServiceUnavailable, ``, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sm := NewSubscriptionManager("client-id", "client-secret", "webhook-secret", "https://example.com/callback", zap.NewNop())
+			sm.accessToken = "app-token"
+			sm.tokenExpiry = time.Now().Add(time.Hour)
+			sm.httpClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}
+
+			_, err := sm.GetUserIDByLogin(context.Background(), "somelogin")
+			require.Error(t, err)
+			require.Equal(t, tc.notFound, errors.Is(err, channels.ErrUserNotFound), "err = %v", err)
+		})
+	}
 }
