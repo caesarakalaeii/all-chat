@@ -110,7 +110,8 @@ shape published to `overlay:*`:
   `zero_width`), `attachments[]` (`type`, `url`, `content_type`, `width`,
   `height`, `thumb_url`, `spoiler`, `filename`)
 - `event` (nil for chat): `type`, `tier`, `value` (`amount`, `currency`,
-  `display_text`), `duration`, `aggregation_id`, `is_update`
+  `display_text`), `duration`, `aggregation_id`, `is_update`, `metadata` (the
+  listener's `event_data`)
 
 Platform-specific fields become `tags` on the raw message and metadata on the
 unified message. Normalizers live per platform in
@@ -125,14 +126,31 @@ stale grace with background refresh. Misses go to the emote-service HTTP API
 `services/emote-service/handlers/emote.go`), which aggregates 7TV, BTTV and FFZ
 and caches per channel for 1h.
 
+## Blocked-keyword mask
+
+An overlay with `filter_settings.keyword_action = mask` gets every match of its
+`filter_settings.banned_words` replaced by one `*` per character before the
+message is published (`maskBlockedKeywords` in
+`services/message-processor/cmd/main.go`), so every reader of `overlay:{id}`
+receives the censored text. It covers `message.text`, the Twitch redemption
+text repeated in `event.metadata.user_input`, and overlay-editor test messages.
+`message.text` is masked whoever wrote it, including the "Redeemed <reward
+title>" text of a redemption without viewer input. Usernames, badges, the event
+value pill and the other event metadata fields (`reward_title`, Twitch
+`system_message`) stay as they are. The default, `hide`, changes nothing here:
+the overlay page drops the message client-side. The alert-processor and the
+test-stream generator do not apply it. Details:
+`services/message-processor/README.md`.
+
 ## Failure handling
 
 - **Stale entries**: consumers reclaim PEL entries idle 5 minutes
   (`services/alert-processor/consumer/consumer.go`; message-processor similar).
 - **Rejects**: write to `chat:dlq`, do not re-enqueue.
 - **Old messages**: entries older than 60s are dropped (`MESSAGE_AGE_CUTOFF_SECONDS`).
-- **Publish failures**: bounded retry per overlay; partial failures logged
-  (`services/message-processor/publisher/pubsub_publisher.go`).
+- **Publish failures**: bounded retry per overlay
+  (`services/message-processor/publisher/pubsub_publisher.go`); an overlay whose
+  publish still fails is logged and skipped, the others still get the message.
 - **Stream lag**: exported as `processor_stream_lag_seconds`
   (`shared/metrics/processor.go`).
 - **Ring buffer**: each listener buffers XADD payloads in-process and retries

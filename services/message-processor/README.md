@@ -39,7 +39,8 @@ Enrichment Pipeline
   ├─ Avatar Enrichment    (fetch user avatars)
   ├─ Badge Enrichment     (platform badges + 7TV)
   ├─ Emote Enrichment     (7TV, BTTV, FFZ with cache)
-  └─ Filter (age, duplicates)
+  ├─ Filter (age, duplicates)
+  └─ Blocked-keyword mask (overlays with keyword_action = mask)
   ↓ enriched messages
 Session Tracking (credit roll feature)
   ↓ track message counts
@@ -376,6 +377,47 @@ normalizers := map[string]normalizer.Normalizer{
 **Deduplication** (`dedup/dedup.go`):
 - Tracks message IDs in Redis Set (5-minute TTL)
 - Prevents duplicate messages if platform sends twice
+
+**Blocked-keyword mask** (`maskBlockedKeywords` in `cmd/main.go`, `filter/keywordmask.go`):
+- Per overlay, set by `filter_settings.keyword_action`. `hide` is the default, also for a
+  missing key or any other value: the processor changes nothing and the overlay page
+  drops a matching message client-side. `mask` replaces every match of the overlay's
+  `filter_settings.banned_words` (case-insensitive regexes, a plain word is a valid
+  pattern) with one `*` per character, so every reader of `overlay:{id}` gets the
+  censored text: OBS overlay, editor preview, browser extension, gateway replay buffer,
+  credit-roll capture and engagement republish
+- Runs where the chat, event and deletion paths meet, after enrichment and before dedup
+  and publish, and only for a message with something to mask (`hasTextToMask` in
+  `cmd/main.go`): a non-empty `message.text`, or a non-empty string under one of
+  `maskedMetadataKeys`. A message with nothing to mask (a follow, a sub without a
+  message, a like aggregate, a deletion) triggers no config read. The others already
+  load the `overlay_configs` row the mask reads (7TV override, pronoun toggle), so it
+  adds no query. If that read fails the message is published unmasked. An editor test
+  message loads the row once on its own
+- Covers `message.text`, the event metadata keys listed in `maskedMetadataKeys` (today
+  `event.metadata.user_input`, the text of a Twitch channel-point redemption) and the
+  overlay editor's test messages (`POST /internal/mock-messages`)
+- Event metadata is the listener's `event_data` map, shared by every overlay the message
+  fans out to, so a masked value is written to a copy: each overlay gets the result of
+  its own keyword list and action
+- Leaves alone: usernames and display names, badges, the event value pill
+  (`event.value.display_text`), every other event metadata field (`reward_title`,
+  `reward_prompt`, Twitch `system_message`) and AutoMod's `held_text`, which the gateway
+  sends to the moderation log only
+- `message.text` is masked whoever wrote it. A redemption without viewer input has the
+  text "Redeemed <reward title>", so a keyword matching the title is starred there,
+  while the `reward_title` field and the value pill still show it
+- Emotes stay unless their range overlaps a mask; those occurrences are dropped so the
+  image cannot put the word back. Emote positions are byte offsets and a star is one
+  byte, so emotes after a masked keyword with multi-byte characters are moved left to
+  keep pointing at their own text
+- A pattern Go's RE2 cannot compile (lookarounds, backreferences) is skipped, as the
+  browser skips a regex it rejects
+- Works from the saved config: in the editor preview a new keyword, or a switch to
+  `mask`, is masked only after Save
+- Not applied by the test-stream generator, which publishes to the fixed test overlay
+  without the mask, or by the alert-processor, which feeds alerts, goal and list
+  overlays on its own
 
 ### 6. Publish to Redis Pub/Sub
 

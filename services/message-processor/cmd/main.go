@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
@@ -26,6 +27,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/caesar/all-chat/services/message-processor/cache"
 	"github.com/caesar/all-chat/services/message-processor/consumer"
@@ -714,9 +716,10 @@ func main() {
 			// Censor blocked keywords before anything downstream sees the message: the
 			// credit-roll capture, the publish to overlay:{id} feeding the OBS overlay,
 			// the editor preview, the extension, the gateway replay buffer and the
-			// engagement republish all read it after this point. Guarded on the text so a
-			// system-only event (a raid, a follow) does not pay for a config read.
-			if unified.Message.Text != "" {
+			// engagement republish all read it after this point. Skipped when there is
+			// nothing to mask, so a message without viewer text does not pay for a
+			// config read.
+			if hasTextToMask(unified) {
 				maskBlockedKeywords(unified, loadOverlayConfig())
 			}
 
@@ -1015,7 +1018,7 @@ func main() {
 			}
 		}
 
-		if err := pubsubPublisher.Publish(ctx, req.OverlayID, msg); err != nil {
+		if err := publishMockMessage(ctx, pubsubPublisher, overlayRouter.OverlayConfig, msg); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to publish mock message"})
 			return
 		}
@@ -1146,35 +1149,78 @@ func carryRawFields(unified *models.UnifiedChatMessage, rawMsg *models.RawChatMe
 	unified.IngestedAt = rawMsg.IngestedAt
 }
 
-// maskBlockedKeywords stars out the overlay's blocked keywords in the message text,
-// when that overlay asked for masking instead of hiding the whole message (#1325).
-// It is a no-op in the default hide mode, which the overlay page still applies
-// client-side.
+// maskedMetadataKeys are the event metadata fields that repeat text a viewer typed.
+// Today that is only a Twitch redemption's user_input. AutoMod's held_text stays out
+// on purpose: the gateway delivers it to the moderation log only, where it has to be
+// readable to be approved or denied.
+var maskedMetadataKeys = []string{"user_input"}
+
+// hasTextToMask reports whether maskBlockedKeywords could change anything in the
+// message. The live path asks before it loads the overlay config, so a follow, a
+// like aggregate or a deletion does not cost a Postgres read per overlay. It reads
+// maskedMetadataKeys, so a key added there needs no second edit here.
+func hasTextToMask(unified *models.UnifiedChatMessage) bool {
+	if unified.Message.Text != "" {
+		return true
+	}
+	if unified.Event == nil {
+		return false
+	}
+	for _, key := range maskedMetadataKeys {
+		if value, _ := unified.Event.Metadata[key].(string); value != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// maskBlockedKeywords stars out the overlay's blocked keywords in the message text
+// and in maskedMetadataKeys, when that overlay asked for masking instead of hiding
+// the whole message (#1325). It is a no-op in the default hide mode, which the
+// overlay page still applies client-side.
 func maskBlockedKeywords(unified *models.UnifiedChatMessage, cfg router.OverlayConfig) {
 	if cfg.KeywordAction != router.KeywordActionMask {
 		return
 	}
-	masked, spans := filter.MaskKeywords(unified.Message.Text, cfg.BannedWords)
+	if unified.Event != nil {
+		for _, key := range maskedMetadataKeys {
+			value, _ := unified.Event.Metadata[key].(string)
+			if maskedValue, valueSpans := filter.MaskKeywords(value, cfg.BannedWords); len(valueSpans) > 0 {
+				// Event.Metadata is the listener's EventData map, shared by every overlay
+				// the message fans out to, and each has its own keyword list.
+				unified.Event.Metadata = maps.Clone(unified.Event.Metadata)
+				unified.Event.Metadata[key] = maskedValue
+			}
+		}
+	}
+	original := unified.Message.Text
+	masked, spans := filter.MaskKeywords(original, cfg.BannedWords)
 	if len(spans) == 0 {
 		return
 	}
 	unified.Message.Text = masked
-	unified.Message.Emotes = dropEmotesInSpans(unified.Message.Emotes, spans)
+	unified.Message.Emotes = emotesAfterMask(unified.Message.Emotes, spans, original)
 }
 
-// dropEmotesInSpans removes every emote occurrence whose index range overlaps a
-// masked span, and the emote itself once it has no occurrence left. An emote left
-// covering starred-out text would render its image over the stars and put the
-// blocked word back on screen as a picture.
+// emotesAfterMask fits the emotes to the masked text. An occurrence whose index range
+// overlaps a masked span is removed, and the emote itself once it has none left: an
+// emote left covering starred-out text would render its image over the stars and put
+// the blocked word back on screen as a picture. An occurrence after a span moves left
+// by the bytes the mask saved, so it still points at its own text.
 //
-// Emote.Positions are inclusive of their end index; the spans are half-open.
-func dropEmotesInSpans(emotes []models.Emote, spans [][2]int) []models.Emote {
+// Emote.Positions are byte offsets, inclusive of their end index; the spans are
+// half-open offsets into original, the text before masking.
+func emotesAfterMask(emotes []models.Emote, spans [][2]int, original string) []models.Emote {
 	kept := make([]models.Emote, 0, len(emotes))
 	for _, emote := range emotes {
 		positions := make([][]int, 0, len(emote.Positions))
 		for _, position := range emote.Positions {
-			if len(position) == 2 && overlapsAnySpan(position[0], position[1], spans) {
-				continue
+			if len(position) == 2 {
+				shift, overlaps := maskShift(position[0], position[1], spans, original)
+				if overlaps {
+					continue
+				}
+				position = []int{position[0] - shift, position[1] - shift}
 			}
 			positions = append(positions, position)
 		}
@@ -1190,15 +1236,34 @@ func dropEmotesInSpans(emotes []models.Emote, spans [][2]int) []models.Emote {
 	return kept
 }
 
-// overlapsAnySpan reports whether the inclusive range [start, end] touches any of
-// the half-open masked spans.
-func overlapsAnySpan(start, end int, spans [][2]int) bool {
+// maskShift reports whether the inclusive range [start, end] touches a masked span,
+// and otherwise how many bytes shorter the masked text is ahead of it: a star is one
+// byte, the character it replaces can be up to four.
+func maskShift(start, end int, spans [][2]int, original string) (shift int, overlaps bool) {
 	for _, span := range spans {
 		if start < span[1] && end >= span[0] {
-			return true
+			return 0, true
+		}
+		if span[1] <= start {
+			shift += span[1] - span[0] - utf8.RuneCountInString(original[span[0]:span[1]])
 		}
 	}
-	return false
+	return shift, false
+}
+
+// publishMockMessage publishes an overlay-editor test message masked like live chat,
+// so a streamer trying out a keyword sees what viewers will see (#1325). An unreadable
+// config publishes it uncensored, the choice the live path makes too.
+func publishMockMessage(
+	ctx context.Context,
+	pub *publisher.PubSubPublisher,
+	loadConfig func(context.Context, string) (router.OverlayConfig, error),
+	msg *models.UnifiedChatMessage,
+) error {
+	if cfg, err := loadConfig(ctx, msg.OverlayID); err == nil {
+		maskBlockedKeywords(msg, cfg)
+	}
+	return pub.Publish(ctx, msg.OverlayID, msg)
 }
 
 // getEnvOrDefault gets an environment variable or returns a default value
