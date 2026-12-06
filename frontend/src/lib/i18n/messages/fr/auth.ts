@@ -83,6 +83,8 @@ export const auth: LocaleNamespace<'auth'> = {
     failed: "Échec de l'authentification. Veuillez réessayer.",
     duplicateAccount:
       "Votre chaîne {platform} est déjà connectée au compte All-Chat « {username} ». Connectez-vous plutôt avec ce compte. Vous n'avez pas besoin d'une connexion {platform} séparée.",
+    usernameTaken:
+      "Un compte All-Chat utilise déjà le nom d'utilisateur « {username} ». S'il s'agit du vôtre, connectez-vous comme vous le faisiez jusqu'ici, puis connectez {platform} à l'un de vos overlays.",
     returnHome: "Retour à l'accueil",
   },
   viewerSuccess: {

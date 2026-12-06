@@ -85,6 +85,8 @@ export const auth: LocaleNamespace<'auth'> = {
     failed: 'Authentifizierung fehlgeschlagen. Bitte versuche es erneut.',
     duplicateAccount:
       'Dein {platform}-Kanal ist bereits mit dem All-Chat-Konto „{username}“ verbunden. Melde dich stattdessen mit diesem Konto an. Ein separater {platform}-Login ist nicht nötig.',
+    usernameTaken:
+      'Ein All-Chat-Konto verwendet bereits den Benutzernamen „{username}“. Wenn es deins ist, melde dich so an wie bisher und verbinde dann {platform} mit einem deiner Overlays.',
     returnHome: 'Zur Startseite',
   },
   viewerSuccess: {

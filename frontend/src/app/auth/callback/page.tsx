@@ -62,6 +62,13 @@ const WARNING_GLYPH = '⚠️'
 // like "toString" cannot resolve to a prototype member.
 const SIGN_IN_PLATFORMS = ['twitch', 'youtube', 'kick'] as const
 
+// auth-service's refusals that name an account, each with its own explanation: the two
+// say different things about whose account it is, so one must not borrow the other's copy.
+const ACCOUNT_REFUSALS = [
+  ['duplicate_account', 'auth.callback.duplicateAccount'],
+  ['username_taken', 'auth.callback.usernameTaken'],
+] as const
+
 function AuthCallbackContent() {
   const t = useTranslations()
   const router = useRouter()
@@ -82,15 +89,14 @@ function AuthCallbackContent() {
       // "No authentication code received".
       const authError = searchParams.get('error')
       if (authError) {
-        trackEvent('signin_failed', {
-          reason: authError === 'duplicate_account' ? 'duplicate_account' : 'backend_error',
-        })
+        const refusal = ACCOUNT_REFUSALS.find(([code]) => code === authError)
+        trackEvent('signin_failed', { reason: refusal ? refusal[0] : 'backend_error' })
         const platform = searchParams.get('platform') ?? ''
         const known = SIGN_IN_PLATFORMS.find((p) => p === platform)
         const username = searchParams.get('existing_username')
         setError(
-          authError === 'duplicate_account' && username
-            ? t('auth.callback.duplicateAccount', {
+          refusal && username
+            ? t(refusal[1], {
                 platform: known ? t(`common.platforms.${known}`) : platform,
                 username,
               })
