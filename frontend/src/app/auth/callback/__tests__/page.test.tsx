@@ -18,19 +18,29 @@
 
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import AuthCallbackPage from '@/app/auth/callback/page'
 import { trackEvent } from '@/lib/analytics'
+import { chooseLocale } from '@/lib/i18n'
 
-const nav = vi.hoisted(() => ({ params: new URLSearchParams(), push: vi.fn() }))
+// One router and one setUser for every render, as Next and the real store give. A fresh
+// one per render is a changed effect dependency, so the page's effect would run again on
+// every re-render, which the real page never does.
+const nav = vi.hoisted(() => ({
+  params: new URLSearchParams(),
+  router: { push: vi.fn(), replace: vi.fn() },
+  setUser: vi.fn(),
+}))
 
 vi.mock('next/navigation', () => ({
   useSearchParams: () => nav.params,
-  useRouter: () => ({ push: nav.push, replace: vi.fn() }),
+  useRouter: () => nav.router,
 }))
-vi.mock('@/lib/stores/auth-store', () => ({ useAuthStore: () => ({ setUser: vi.fn() }) }))
+vi.mock('@/lib/stores/auth-store', () => ({
+  useAuthStore: () => ({ setUser: nav.setUser }),
+}))
 vi.mock('@/lib/analytics', () => ({ trackEvent: vi.fn() }))
 vi.mock('@/components/InfinityLogo', () => ({ InfinityLogo: () => null }))
 
@@ -38,7 +48,12 @@ beforeEach(() => {
   vi.clearAllMocks()
   globalThis.fetch = vi.fn()
 })
-afterEach(cleanup)
+// The active locale is module state, so every test leaves it where it found it.
+afterEach(async () => {
+  cleanup()
+  await chooseLocale('en')
+  localStorage.clear()
+})
 
 describe('streamer auth callback errors', () => {
   // auth-service blocks a second account for a channel that is already a source on an
@@ -72,6 +87,24 @@ describe('streamer auth callback errors', () => {
     expect(alert).not.toHaveTextContent('already connected')
     expect(trackEvent).toHaveBeenCalledWith('signin_failed', { reason: 'username_taken' })
     expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
+  // The stored language is restored after hydration, later than this page's effect, and the
+  // effect cannot run again (the auth code is single-use). The message is therefore
+  // translated when it is rendered: resolved inside the effect, it stayed English under a
+  // translated button.
+  it('shows the error in a language restored after the page loaded', async () => {
+    nav.params = new URLSearchParams(
+      'error=username_taken&existing_username=nikocarlov&platform=kick'
+    )
+    render(<AuthCallbackPage />)
+    await screen.findByRole('alert')
+
+    await act(() => chooseLocale('de'))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Ein All-Chat-Konto verwendet bereits den Benutzernamen „nikocarlov“'
+    )
   })
 
   it('shows the generic failure for any other error the backend reports', async () => {

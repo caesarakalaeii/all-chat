@@ -49,7 +49,7 @@ import { trackEvent } from '@/lib/analytics'
 import { resolveSigninPlatform, readAndClearSigninPlatform } from '@/lib/analytics-auth'
 import { isAllowedExternalRedirect } from '@/lib/auth/redirect-allowlist'
 import { InfinityLogo } from '@/components/InfinityLogo'
-import { useTranslations } from '@/lib/i18n'
+import { useTranslations, type MessageKey, type MessageParams } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { archivoBlack, spaceMono } from '@/lib/fonts'
 
@@ -75,7 +75,10 @@ function AuthCallbackContent() {
   const searchParams = useSearchParams()
   const { setUser } = useAuthStore()
 
-  const [error, setError] = useState('')
+  // The key, not the text. The stored language is restored after hydration, later than the
+  // effect below, which cannot run again (the auth code is single-use): text resolved in
+  // there stayed English under a translated button.
+  const [error, setError] = useState<{ key: MessageKey; params?: MessageParams } | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -96,11 +99,14 @@ function AuthCallbackContent() {
         const username = searchParams.get('existing_username')
         setError(
           refusal && username
-            ? t(refusal[1], {
-                platform: known ? t(`common.platforms.${known}`) : platform,
-                username,
-              })
-            : t('auth.callback.failed')
+            ? {
+                key: refusal[1],
+                params: {
+                  platform: known ? t(`common.platforms.${known}`) : platform,
+                  username,
+                },
+              }
+            : { key: 'auth.callback.failed' }
         )
         setLoading(false)
         return
@@ -108,7 +114,7 @@ function AuthCallbackContent() {
 
       if (!code) {
         trackEvent('signin_failed', { reason: 'no_code' })
-        setError(t('auth.callback.noCode'))
+        setError({ key: 'auth.callback.noCode' })
         setLoading(false)
         return
       }
@@ -137,7 +143,7 @@ function AuthCallbackContent() {
       } catch (err) {
         console.error('Token exchange failed:', err)
         trackEvent('signin_failed', { reason: 'exchange_failed' })
-        setError(t('auth.callback.exchangeFailed'))
+        setError({ key: 'auth.callback.exchangeFailed' })
         setLoading(false)
         return
       }
@@ -191,7 +197,7 @@ function AuthCallbackContent() {
       } catch (err) {
         console.error('Authentication failed:', err)
         trackEvent('signin_failed', { reason: 'me_fetch_failed' })
-        setError(t('auth.callback.failed'))
+        setError({ key: 'auth.callback.failed' })
         setLoading(false)
       }
     }
@@ -217,7 +223,7 @@ function AuthCallbackContent() {
         // the lanes button instead of the retired purple pill.
         <div className="lanes-panel p-8 text-center" role="alert">
           <div className="mb-4 text-5xl">{WARNING_GLYPH}</div>
-          <p className="mb-6 text-lg text-destructive">{error}</p>
+          <p className="mb-6 text-lg text-destructive">{t(error.key, error.params)}</p>
           <Link href="/#get-started" className="lanes-btn">
             {t('auth.callback.returnHome')}
           </Link>
