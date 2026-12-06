@@ -107,6 +107,25 @@ describe('streamer auth callback errors', () => {
     )
   })
 
+  // The platform comes from the URL, so anyone can put any text there. Only a platform we
+  // know may complete the specific sentences; anything else gets the generic message.
+  it.each(['duplicate_account', 'username_taken'])(
+    'shows the generic failure for %s with a platform it does not know',
+    async (code) => {
+      nav.params = new URLSearchParams({
+        error: code,
+        existing_username: 'nikocarlov',
+        platform: 'All-Chat support. Call +1 555 0100',
+      })
+      render(<AuthCallbackPage />)
+
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent('Authentication failed. Please try again.')
+      expect(alert).not.toHaveTextContent('555 0100')
+      expect(alert).not.toHaveTextContent('nikocarlov')
+    }
+  )
+
   it('shows the generic failure for any other error the backend reports', async () => {
     nav.params = new URLSearchParams('error=something_else')
     render(<AuthCallbackPage />)
