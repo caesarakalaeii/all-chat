@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -592,15 +593,52 @@ func TestStreamerSendHTTPResponse_PlatformRejectionIsNot502(t *testing.T) {
 	assert.Equal(t, "The platform rejected the message.", body["details"],
 		"the monitor reads a 422 without details as stream offline")
 
+	// A rate limit and a request timeout are 4xx, yet trying again is exactly what helps.
 	for name, err := range map[string]error{
 		"platform 500":    classifyPlatformStatus("kick", http.StatusInternalServerError, `{"message":"boom"}`),
 		"platform 502":    classifyPlatformStatus("kick", http.StatusBadGateway, "<html>"),
+		"platform 408":    classifyPlatformStatus("kick", http.StatusRequestTimeout, `{"message":"Request Timeout"}`),
+		"platform 429":    classifyPlatformStatus("twitch", http.StatusTooManyRequests, `{"error":"Too Many Requests","status":429,"message":"Your app has exceeded its rate limit."}`),
 		"network failure": errors.New("failed to send request: dial tcp: i/o timeout"),
 	} {
 		status, body := streamerSendHTTPResponse("kick", err)
 		assert.Equal(t, http.StatusServiceUnavailable, status, name)
 		assert.Equal(t, "send_failed", body["error"], name)
+		assert.Equal(t, "Failed to deliver your message. Please try again.", body["details"], name)
 	}
+}
+
+// A platform 4xx whose body says the stream is not live, or that no account is linked,
+// keeps the specific answer the phrase rules give. The generic rejection text is only for
+// what those rules do not recognise.
+func TestStreamerSendHTTPResponse_KnownPhraseBeatsRejection(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"message":"The streamer is not currently live"}`: "The streamer is not currently live. Messages can only be sent during an active live stream.",
+		`{"message":"no Kick account for this channel"}`:   "The streamer has not configured this platform in All-Chat.",
+	} {
+		status, resp := streamerSendHTTPResponse("kick", classifyPlatformStatus("kick", http.StatusBadRequest, body))
+		assert.Equal(t, http.StatusUnprocessableEntity, status, body)
+		assert.Equal(t, gin.H{"error": "unavailable", "platform": "kick", "details": want}, resp, body)
+	}
+}
+
+// Twitch's drop_reason reaches clients as the dropped-message details and as the bot-send
+// detail, so it is held to the same one-line cap as any other platform text.
+func TestTwitchSendError_DropReasonIsBoundedPlainText(t *testing.T) {
+	raw, err := json.Marshal(map[string]any{"data": []map[string]any{{"is_sent": false,
+		"drop_reason": map[string]string{"code": "msg_rejected", "message": "first line\n\tsecond line " + strings.Repeat("x", 1000)}}}})
+	assert.NoError(t, err)
+
+	sendErr := twitchSendError(&http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(raw)))})
+
+	detail := sendErrorDetail(sendErr)
+	assert.Equal(t, 200, len([]rune(detail)))
+	assert.True(t, strings.HasPrefix(detail, "first line second line xxx"), "got %.40q", detail)
+
+	_, body := streamerSendHTTPResponse("twitch", sendErr)
+	details, _ := body["details"].(string)
+	assert.True(t, strings.HasPrefix(details, "twitch dropped the message (msg_rejected: first line second line xxx"), "got %.80q", details)
+	assert.LessOrEqual(t, len([]rune(details)), 200+len("twitch dropped the message ()"))
 }
 
 // The platform's message is the only platform text that reaches a client, so it has to
