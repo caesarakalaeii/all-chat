@@ -277,7 +277,7 @@ func TestRefreshTokenIfNeeded_NoRefreshToken(t *testing.T) {
 		ID:             uuid.New(),
 		Platform:       "twitch",
 		TokenExpiresAt: time.Now().Add(-1 * time.Minute), // Expired
-		RefreshToken:   nil,                               // No refresh token
+		RefreshToken:   nil,                              // No refresh token
 	}
 
 	err := handler.refreshTokenIfNeeded(context.Background(), session)
@@ -321,10 +321,10 @@ func TestCheckRateLimit_NotExceeded(t *testing.T) {
 	}
 
 	session := &models.ViewerSession{
-		MessageCount1Min:      5,
-		MessageCount1Hour:     50,
-		RateLimitReset1Min:    timePtr(time.Now().Add(30 * time.Second)),
-		RateLimitReset1Hour:   timePtr(time.Now().Add(30 * time.Minute)),
+		MessageCount1Min:    5,
+		MessageCount1Hour:   50,
+		RateLimitReset1Min:  timePtr(time.Now().Add(30 * time.Second)),
+		RateLimitReset1Hour: timePtr(time.Now().Add(30 * time.Minute)),
 	}
 
 	allowed, _ := handler.checkRateLimit(session)
@@ -574,6 +574,45 @@ func TestSendMessageRequest_NoVideoID(t *testing.T) {
 	err := json.Unmarshal([]byte(body), &req)
 	assert.NoError(t, err)
 	assert.Empty(t, req.VideoID)
+}
+
+// Cloudflare replaces the body of an origin 502 or 504 with its own HTML page, so the
+// monitor only ever showed "Unknown error" (#1188). A failed send has to reach the browser
+// as JSON: 422 with the platform's own words when the platform refused the message, 503
+// when the platform failed or could not be reached.
+func TestStreamerSendHTTPResponse_PlatformRejectionIsNot502(t *testing.T) {
+	status, body := streamerSendHTTPResponse("kick",
+		classifyPlatformStatus("kick", http.StatusBadRequest, `{"data":{},"message":"Invalid request"}`))
+	assert.Equal(t, http.StatusUnprocessableEntity, status)
+	assert.Equal(t, gin.H{"error": "send_failed", "platform": "kick",
+		"details": "The platform rejected the message: Invalid request"}, body)
+
+	status, body = streamerSendHTTPResponse("kick", classifyPlatformStatus("kick", http.StatusNotFound, "<html>"))
+	assert.Equal(t, http.StatusUnprocessableEntity, status)
+	assert.Equal(t, "The platform rejected the message.", body["details"],
+		"the monitor reads a 422 without details as stream offline")
+
+	for name, err := range map[string]error{
+		"platform 500":    classifyPlatformStatus("kick", http.StatusInternalServerError, `{"message":"boom"}`),
+		"platform 502":    classifyPlatformStatus("kick", http.StatusBadGateway, "<html>"),
+		"network failure": errors.New("failed to send request: dial tcp: i/o timeout"),
+	} {
+		status, body := streamerSendHTTPResponse("kick", err)
+		assert.Equal(t, http.StatusServiceUnavailable, status, name)
+		assert.Equal(t, "send_failed", body["error"], name)
+	}
+}
+
+// The platform's message is the only platform text that reaches a client, so it has to
+// arrive as one bounded line whatever the platform put in it.
+func TestClassifyPlatformStatus_DetailIsBoundedPlainText(t *testing.T) {
+	raw, err := json.Marshal(map[string]string{"message": "first line\n\tsecond line " + strings.Repeat("x", 5000)})
+	assert.NoError(t, err)
+
+	detail := sendErrorDetail(classifyPlatformStatus("twitch", http.StatusBadRequest, string(raw)))
+
+	assert.Equal(t, 200, len([]rune(detail)))
+	assert.True(t, strings.HasPrefix(detail, "first line second line xxx"), "got %.40q", detail)
 }
 
 // Helper functions

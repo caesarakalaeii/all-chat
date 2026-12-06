@@ -18,6 +18,7 @@ package handlers
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 
@@ -122,4 +123,73 @@ func TestResolveKickSender_RefreshesLinkedCredentialNearExpiry(t *testing.T) {
 	assert.Equal(t, int64(7), src.updated.ID)
 	assert.Equal(t, "fresh", src.updated.AccessToken)
 	assert.Equal(t, "new-refresh", src.updated.RefreshToken)
+}
+
+// Kick types broadcaster_user_id as an integer (https://docs.kick.com/apis/chat) and answers
+// a JSON string with 400 "Invalid request", which is how every linked-account send failed
+// in production (#1188).
+func TestSendStreamerKickMessage_BroadcasterIDIsJSONNumber(t *testing.T) {
+	transport := &recordingTransport{prefixes: []string{"https://api.kick.com/"}}
+	user := streamerFixture("u1")
+	user.KickID = nil
+	h := &ChatSendHandler{log: zap.NewNop(), httpClient: &http.Client{Transport: transport}, kickTokenSource: linkedKickSource()}
+
+	require.NoError(t, h.sendStreamerKickMessage(context.Background(), user, "hello"))
+
+	calls := transport.chatCalls()
+	require.Len(t, calls, 1)
+	assert.Equal(t, `{"broadcaster_user_id":130554250,"content":"hello","type":"user"}`, calls[0].body)
+	assert.Equal(t, "Bearer kick-linked-token", calls[0].authorization)
+}
+
+// kickViewerSend runs the viewer send path against a recording transport.
+func kickViewerSend(t *testing.T, streamer *models.User) ([]chatCall, error) {
+	t.Helper()
+	transport := &recordingTransport{prefixes: []string{"https://api.kick.com/"}}
+	viewerRepo := new(MockViewerRepository)
+	viewerRepo.On("DecryptAccessToken", "encrypted_access").Return("viewer-token", nil)
+	h := &ChatSendHandler{log: zap.NewNop(), httpClient: &http.Client{Transport: transport}, viewerRepo: viewerRepo}
+	session := &models.ViewerSession{Platform: "kick", AccessToken: "encrypted_access"}
+
+	err := h.sendKickMessage(context.Background(), session, streamer, "hello")
+	return transport.chatCalls(), err
+}
+
+func TestSendKickMessage_ViewerBroadcasterIDIsJSONNumber(t *testing.T) {
+	calls, err := kickViewerSend(t, kickLoginStreamerFixture("u1"))
+
+	require.NoError(t, err)
+	require.Len(t, calls, 1)
+	assert.Equal(t, `{"broadcaster_user_id":123456,"content":"hello","type":"user"}`, calls[0].body)
+	assert.Equal(t, "Bearer viewer-token", calls[0].authorization)
+}
+
+// An id Kick cannot address is repaired by reconnecting Kick, which stores the numeric id
+// again. Sending it anyway would only earn Kick's 400.
+func TestSendStreamerKickMessage_NonNumericBroadcasterIDIsReauth(t *testing.T) {
+	transport := &recordingTransport{prefixes: []string{"https://api.kick.com/"}}
+	user := kickLoginStreamerFixture("u1")
+	user.KickID = strPtr("scuffed-onigiri")
+	h := &ChatSendHandler{log: zap.NewNop(), httpClient: &http.Client{Transport: transport}}
+
+	err := h.sendStreamerKickMessage(context.Background(), user, "hello")
+
+	var se *streamerSendError
+	require.ErrorAs(t, err, &se)
+	assert.Equal(t, sendErrReauth, se.kind)
+	assert.Empty(t, transport.chatCalls(), "a body Kick is known to refuse must not be sent")
+}
+
+// A viewer cannot repair the streamer's Kick id, so their send must not be answered with
+// the retryable 503 an unclassified failure gets.
+func TestSendKickMessage_ViewerNonNumericStreamerIDIsNotConfigured(t *testing.T) {
+	streamer := kickLoginStreamerFixture("u1")
+	streamer.KickID = strPtr("scuffed-onigiri")
+
+	calls, err := kickViewerSend(t, streamer)
+
+	require.Error(t, err)
+	status, _ := classifySendError(err.Error())
+	assert.Equal(t, http.StatusUnprocessableEntity, status)
+	assert.Empty(t, calls)
 }
