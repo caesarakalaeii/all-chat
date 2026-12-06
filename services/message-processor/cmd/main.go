@@ -27,6 +27,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/caesar/all-chat/services/message-processor/cache"
 	"github.com/caesar/all-chat/services/message-processor/consumer"
@@ -1171,27 +1172,34 @@ func maskBlockedKeywords(unified *models.UnifiedChatMessage, cfg router.OverlayC
 			}
 		}
 	}
-	masked, spans := filter.MaskKeywords(unified.Message.Text, cfg.BannedWords)
+	original := unified.Message.Text
+	masked, spans := filter.MaskKeywords(original, cfg.BannedWords)
 	if len(spans) == 0 {
 		return
 	}
 	unified.Message.Text = masked
-	unified.Message.Emotes = dropEmotesInSpans(unified.Message.Emotes, spans)
+	unified.Message.Emotes = emotesAfterMask(unified.Message.Emotes, spans, original)
 }
 
-// dropEmotesInSpans removes every emote occurrence whose index range overlaps a
-// masked span, and the emote itself once it has no occurrence left. An emote left
-// covering starred-out text would render its image over the stars and put the
-// blocked word back on screen as a picture.
+// emotesAfterMask fits the emotes to the masked text. An occurrence whose index range
+// overlaps a masked span is removed, and the emote itself once it has none left: an
+// emote left covering starred-out text would render its image over the stars and put
+// the blocked word back on screen as a picture. An occurrence after a span moves left
+// by the bytes the mask saved, so it still points at its own text.
 //
-// Emote.Positions are inclusive of their end index; the spans are half-open.
-func dropEmotesInSpans(emotes []models.Emote, spans [][2]int) []models.Emote {
+// Emote.Positions are byte offsets, inclusive of their end index; the spans are
+// half-open offsets into original, the text before masking.
+func emotesAfterMask(emotes []models.Emote, spans [][2]int, original string) []models.Emote {
 	kept := make([]models.Emote, 0, len(emotes))
 	for _, emote := range emotes {
 		positions := make([][]int, 0, len(emote.Positions))
 		for _, position := range emote.Positions {
-			if len(position) == 2 && overlapsAnySpan(position[0], position[1], spans) {
-				continue
+			if len(position) == 2 {
+				shift, overlaps := maskShift(position[0], position[1], spans, original)
+				if overlaps {
+					continue
+				}
+				position = []int{position[0] - shift, position[1] - shift}
 			}
 			positions = append(positions, position)
 		}
@@ -1207,15 +1215,19 @@ func dropEmotesInSpans(emotes []models.Emote, spans [][2]int) []models.Emote {
 	return kept
 }
 
-// overlapsAnySpan reports whether the inclusive range [start, end] touches any of
-// the half-open masked spans.
-func overlapsAnySpan(start, end int, spans [][2]int) bool {
+// maskShift reports whether the inclusive range [start, end] touches a masked span,
+// and otherwise how many bytes shorter the masked text is ahead of it: a star is one
+// byte, the character it replaces can be up to four.
+func maskShift(start, end int, spans [][2]int, original string) (shift int, overlaps bool) {
 	for _, span := range spans {
 		if start < span[1] && end >= span[0] {
-			return true
+			return 0, true
+		}
+		if span[1] <= start {
+			shift += span[1] - span[0] - utf8.RuneCountInString(original[span[0]:span[1]])
 		}
 	}
-	return false
+	return shift, false
 }
 
 // publishMockMessage publishes an overlay-editor test message masked like live chat,

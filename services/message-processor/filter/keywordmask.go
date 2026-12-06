@@ -41,11 +41,10 @@ var maskedPatterns sync.Map // string -> *regexp.Regexp
 // (frontend/src/lib/utils/filterMessage.ts) — JS regex and RE2 are different
 // languages, so a lookaround pattern simply does not mask here.
 //
-// One '*' per rune keeps the rune count of the text unchanged, so an emote range
-// after a mask still points at the same characters. Spans are byte offsets, the unit
-// the emote enricher writes into Emote.Positions, so the caller can compare them
-// directly; for a multibyte match the masked text is shorter in bytes, which is why
-// callers must drop emotes overlapping a span rather than shift them.
+// One '*' per rune keeps the character count of the text unchanged. Spans are byte
+// offsets into the text as passed in, the unit Emote.Positions use, so the caller can
+// compare them directly. A multibyte match is shorter in bytes once masked, so the
+// caller has to drop the emotes overlapping a span and move the ones after it.
 func MaskKeywords(text string, patterns []string) (string, [][2]int) {
 	if text == "" || len(patterns) == 0 {
 		return text, nil
