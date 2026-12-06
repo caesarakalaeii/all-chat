@@ -825,7 +825,7 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
       "La durée minimale du générique avant qu'il ne recommence (10-300 secondes). Un générique trop long pour tenir dans ce temps défile jusqu'à la fin et attend d'abord la fin de la pause.",
     restartDelayLabel: 'Pause avant de recommencer (secondes)',
     restartDelayHint:
-      "Combien de temps la fin du générique reste à l'écran avant qu'il ne recommence (0-3600 secondes).",
+      "Combien de temps la fin du générique reste à l'écran avant qu'il ne recommence (0-3600 secondes). Le générique ne recommence jamais avant la fin de la durée d'affichage : réduisez-la si une courte pause ne change rien.",
     opacityLabel: 'Opacité du fond (0-1)',
     opacityHint:
       "Quand les clips sont activés, cela ne fait qu'assombrir le clip derrière le générique, à la moitié de sa luminosité au maximum, pour que le clip reste toujours visible.",

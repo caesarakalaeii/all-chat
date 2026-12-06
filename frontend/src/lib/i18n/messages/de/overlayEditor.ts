@@ -825,7 +825,7 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
       'Wie lange der Abspann mindestens läuft, bevor er von vorn beginnt (10-300 Sekunden). Ein längerer Abspann scrollt erst bis zum Ende und wartet dann die Pause ab.',
     restartDelayLabel: 'Pause vor dem Neustart (Sekunden)',
     restartDelayHint:
-      'Wie lange das Ende des Abspanns stehen bleibt, bevor er von vorn beginnt (0-3600 Sekunden).',
+      'Wie lange das Ende des Abspanns stehen bleibt, bevor er von vorn beginnt (0-3600 Sekunden). Vor Ablauf der Anzeigedauer beginnt der Abspann nie von vorn: verringere sie, wenn eine kurze Pause nichts ändert.',
     opacityLabel: 'Hintergrund-Deckkraft (0-1)',
     opacityHint:
       'Mit Clips dunkelt dies nur den Clip hinter dem Abspann ab, höchstens auf halbe Helligkeit, damit der Clip immer sichtbar bleibt.',

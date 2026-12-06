@@ -918,7 +918,7 @@ export const overlayEditor = {
       'The shortest time the roll runs before it starts over (10-300 seconds). A roll too long to fit scrolls to its end and waits out the pause first.',
     restartDelayLabel: 'Pause Before Restart (seconds)',
     restartDelayHint:
-      'How long the end of the roll stays on screen before it starts over (0-3600 seconds).',
+      'How long the end of the roll stays on screen before it starts over (0-3600 seconds). The roll never starts over before the display duration is up: lower that if a short pause changes nothing.',
     opacityLabel: 'Background Opacity (0-1)',
     opacityHint:
       'With clips on, this only dims the clip behind the roll, to half brightness at most, so the clip always stays visible.',
