@@ -18,14 +18,22 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/caesar/all-chat/services/auth-service/models"
 	"github.com/caesar/all-chat/services/auth-service/oauth"
 	"github.com/caesar/all-chat/services/auth-service/repository"
 	"github.com/caesar/all-chat/shared/encryption"
+	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"go.uber.org/zap"
@@ -185,7 +193,7 @@ func setupLinkTestDB(t *testing.T) (*pgxpool.Pool, func()) {
 			google_id VARCHAR(100) UNIQUE,
 			kick_id VARCHAR(255) UNIQUE,
 			auth_provider VARCHAR(20) NOT NULL DEFAULT 'twitch',
-			username VARCHAR(50) UNIQUE NOT NULL,
+			username VARCHAR(50) NOT NULL,
 			display_name VARCHAR(100) NOT NULL,
 			profile_image_url TEXT,
 			is_admin BOOLEAN NOT NULL DEFAULT FALSE,
@@ -206,6 +214,7 @@ func setupLinkTestDB(t *testing.T) (*pgxpool.Pool, func()) {
 			tos_accepted BOOLEAN NOT NULL DEFAULT FALSE,
 			tos_accepted_at TIMESTAMP NULL
 		);
+		CREATE UNIQUE INDEX idx_users_username_lower_unique ON users(LOWER(username));
 		CREATE TABLE IF NOT EXISTS kick_oauth_tokens (
 			id SERIAL PRIMARY KEY,
 			user_id UUID NOT NULL,
@@ -503,6 +512,216 @@ func TestLinkDoesNotTakeIdentityOwnedByAnotherAccount(t *testing.T) {
 	owner, err := repo.GetByTwitchID(ctx, "tw-123456")
 	if err != nil || owner.ID != twitchAccount.ID {
 		t.Errorf("Twitch identity no longer resolves to its own account: %v, %v", owner, err)
+	}
+}
+
+// --- first login with a handle another account already uses (#1162) ---
+
+// usersSnapshot renders every users row with all its columns, so two snapshots are equal
+// only if nothing was inserted, deleted or updated in between.
+func usersSnapshot(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	var rows string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COALESCE(string_agg(u::text, E'\n' ORDER BY u.id), '') FROM users u`,
+	).Scan(&rows); err != nil {
+		t.Fatalf("failed to snapshot users: %v", err)
+	}
+	return rows
+}
+
+// loginRefusedOnTakenUsername drives a first login whose handle equals, ignoring case, the
+// username of an account that never linked the visitor's platform. The same text on two
+// platforms can belong to two people, so the handle proves nothing: the login must be
+// refused as a duplicate account and leave the users table untouched (no second account, no
+// identity linked to the existing one, none of the visitor's tokens or scopes on it).
+func loginRefusedOnTakenUsername(t *testing.T, existing *models.User, visitor *fakePlatformUser) {
+	t.Helper()
+	pool, cleanup := setupLinkTestDB(t)
+	defer cleanup()
+
+	h, repo := newLinkTestHandler(t, pool)
+	ctx := context.Background()
+
+	if err := repo.Create(ctx, existing); err != nil {
+		t.Fatalf("failed to create the existing account: %v", err)
+	}
+	before := usersSnapshot(t, pool)
+
+	got, err := h.getOrCreateUser(ctx, visitor.platform, visitor,
+		tokenWithScopes("visitor-access-token", []string{"visitor:scope"}), nil)
+
+	var dup *ErrDuplicateAccount
+	if !errors.As(err, &dup) {
+		t.Fatalf("login with a taken username returned (%v, %v), want ErrDuplicateAccount", got, err)
+	}
+	if got != nil {
+		t.Errorf("refused login returned account %s, which the callback would sign in", got.ID)
+	}
+	if dup.ExistingUsername != visitor.username || dup.Platform != string(visitor.platform) {
+		t.Errorf("refusal names (%q, %q), want the visitor's own handle and platform (%q, %q)",
+			dup.ExistingUsername, dup.Platform, visitor.username, visitor.platform)
+	}
+	if after := usersSnapshot(t, pool); after != before {
+		t.Errorf("refused login wrote to users:\nbefore: %s\nafter:  %s", before, after)
+	}
+}
+
+func TestTwitchLoginWithUsernameOwnedByKickAccount_ReturnsDuplicateAccount(t *testing.T) {
+	kickID := "k-42"
+	loginRefusedOnTakenUsername(t,
+		&models.User{
+			KickID:         &kickID,
+			AuthProvider:   "kick",
+			Username:       "Nikocarlov",
+			DisplayName:    "Nikocarlov",
+			AccessToken:    "kick-access-token",
+			RefreshToken:   "kick-refresh-token",
+			TokenExpiresAt: time.Now().Add(time.Hour),
+			GrantedScopes:  []string{"user:read"},
+		},
+		&fakePlatformUser{id: "tw-777", username: "nikocarlov", platform: oauth.PlatformTwitch})
+}
+
+func TestKickLoginWithUsernameOwnedByTwitchAccount_ReturnsDuplicateAccount(t *testing.T) {
+	twitchID := "tw-123456"
+	loginRefusedOnTakenUsername(t,
+		&models.User{
+			TwitchID:       &twitchID,
+			AuthProvider:   "twitch",
+			Username:       "streamer",
+			DisplayName:    "Streamer",
+			AccessToken:    "twitch-access-token",
+			RefreshToken:   "twitch-refresh-token",
+			TokenExpiresAt: time.Now().Add(time.Hour),
+			GrantedScopes:  []string{"user:read:chat"},
+		},
+		&fakePlatformUser{id: "k-9", username: "Streamer", platform: oauth.PlatformKick})
+}
+
+// The same collision through the whole Kick login callback, to pin what leaves the server:
+// a redirect to the frontend callback page that carries the refusal and nothing else. No
+// session cookie, no one-time code to exchange for a JWT, no write to either account table.
+func TestHandleCallback_LoginWithTakenUsername_IssuesNoSession(t *testing.T) {
+	pool := setupAddSourceDB(t)
+	repo := repository.NewUserRepository(pool, nil)
+	ctx := context.Background()
+
+	twitchID := "tw-1"
+	if err := repo.Create(ctx, &models.User{
+		TwitchID:       &twitchID,
+		AuthProvider:   "twitch",
+		Username:       "scuffed_onigiri",
+		DisplayName:    "scuffed_onigiri",
+		AccessToken:    "twitch-access-token",
+		RefreshToken:   "twitch-refresh-token",
+		TokenExpiresAt: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("failed to create the existing account: %v", err)
+	}
+	before := usersSnapshot(t, pool)
+
+	const csrf = "csrf-login-1"
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	stateStr, err := oauth.NewLoginState(csrf).Encode()
+	if err != nil {
+		t.Fatalf("failed to encode login state: %v", err)
+	}
+	for _, key := range []string{"oauth_state:kick:" + csrf, "oauth_verifier:kick:" + csrf} {
+		if err := rdb.Set(ctx, key, stateStr, time.Minute).Err(); err != nil {
+			t.Fatalf("failed to seed %s: %v", key, err)
+		}
+	}
+
+	// The stub's Kick users endpoint reports the visitor as "Scuffed_Onigiri".
+	stub := newAddSourceStub(t)
+	provider := oauth.NewKickOAuth("cid", "secret", "http://localhost:3000/api/v1/auth/kick/callback").
+		WithHTTPClient(&http.Client{Transport: stub.transport()})
+	h := &PlatformAuthHandlerV2{
+		providers:    map[oauth.Platform]oauth.OAuthProvider{oauth.PlatformKick: provider},
+		userRepo:     repo,
+		redis:        rdb,
+		userKeyChain: testUserKeyChain("test-secret"),
+		jwtExpiry:    time.Hour,
+		logger:       zap.NewNop(),
+		frontendURL:  "http://localhost:3000",
+	}
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	q := url.Values{"code": {"code-1"}, "state": {stateStr}}
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/auth/kick/callback?"+q.Encode(), nil)
+
+	h.HandleCallback(oauth.PlatformKick)(c)
+
+	if w.Code != http.StatusFound {
+		t.Fatalf("callback answered %d %s, want a 302 to the frontend callback page", w.Code, w.Body.String())
+	}
+	location := w.Header().Get("Location")
+	redirect, err := url.Parse(location)
+	if err != nil {
+		t.Fatalf("unparseable redirect %q: %v", location, err)
+	}
+	wantQuery := url.Values{
+		"error":             {"username_taken"},
+		"existing_username": {"Scuffed_Onigiri"},
+		"platform":          {"kick"},
+	}
+	if redirect.Path != "/auth/callback" || !reflect.DeepEqual(redirect.Query(), wantQuery) {
+		t.Errorf("redirected to %q, want /auth/callback with exactly %v", location, wantQuery)
+	}
+	if cookies := w.Header().Values("Set-Cookie"); len(cookies) != 0 {
+		t.Errorf("refused login set cookies: %v", cookies)
+	}
+
+	// State and PKCE verifier are consumed; the replay tombstone is the only key the
+	// callback may leave behind. A streamer_auth_code:* key here would be a session.
+	if keys, want := mr.Keys(), []string{"oauth_state:kick:used:" + csrf}; !reflect.DeepEqual(keys, want) {
+		t.Errorf("redis holds %v after a refused login, want only %v", keys, want)
+	}
+
+	if after := usersSnapshot(t, pool); after != before {
+		t.Errorf("refused login wrote to users:\nbefore: %s\nafter:  %s", before, after)
+	}
+	var linkedKickTokens int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM kick_oauth_tokens`).Scan(&linkedKickTokens); err != nil {
+		t.Fatalf("failed to count kick_oauth_tokens: %v", err)
+	}
+	if linkedKickTokens != 0 {
+		t.Errorf("refused login stored %d Kick credential row(s)", linkedKickTokens)
+	}
+}
+
+// A lookup that fails for any reason other than "no such account" says nothing about whether
+// the account exists, so the login must fail instead of inserting one. The lookup reads
+// is_ambassador and the insert does not write it: dropping the column breaks the lookup
+// alone, which is the case where falling through used to create an account.
+func TestLoginLookupFailure_DoesNotCreateAccount(t *testing.T) {
+	pool, cleanup := setupLinkTestDB(t)
+	defer cleanup()
+
+	h, _ := newLinkTestHandler(t, pool)
+	ctx := context.Background()
+
+	if _, err := pool.Exec(ctx, `ALTER TABLE users DROP COLUMN is_ambassador`); err != nil {
+		t.Fatalf("failed to break the lookup: %v", err)
+	}
+
+	got, err := h.getOrCreateUser(ctx, oauth.PlatformTwitch,
+		&fakePlatformUser{id: "tw-1", username: "newcomer", platform: oauth.PlatformTwitch},
+		tokenWithScopes("twitch-login-token", nil), nil)
+	if err == nil {
+		t.Errorf("login succeeded as account %s although the account lookup failed", got.ID)
+	}
+
+	var accounts int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&accounts); err != nil {
+		t.Fatalf("failed to count users: %v", err)
+	}
+	if accounts != 0 {
+		t.Errorf("a failed lookup still created %d account(s)", accounts)
 	}
 }
 
