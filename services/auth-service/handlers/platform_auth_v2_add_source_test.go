@@ -274,6 +274,7 @@ func newTwitchHandler(t *testing.T, stub *addSourceStub, repo *repository.UserRe
 	return &PlatformAuthHandlerV2{
 		providers:         map[oauth.Platform]oauth.OAuthProvider{oauth.PlatformTwitch: provider},
 		userRepo:          repo,
+		shortCircuitStore: repo,
 		redis:             rdb,
 		userKeyChain:      testUserKeyChain("test-secret"),
 		jwtExpiry:         time.Hour,
