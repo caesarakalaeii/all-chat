@@ -385,14 +385,20 @@ func TestResolveBroadcasterID_ResolvesResumeAfterPause(t *testing.T) {
 
 // A login Helix rejects outright (a 400 for the request, or no such user) is that login's
 // problem alone. If it armed the shared pause, one bad source sorted first would be the probe of
-// every window and nothing behind it would ever resolve.
+// every window and nothing behind it would ever resolve. Deleted and renamed accounts are
+// routine, so the rejection is not a warning either: one per channel per hour would be a steady
+// stream of warnings nobody has to act on.
 func TestResolveBroadcasterID_RejectedLoginDoesNotPauseOthers(t *testing.T) {
+	core, warns := observer.New(zap.WarnLevel)
 	r := &countingResolver{err: fmt.Errorf("%w: badlogin: API returned status 400", ErrUserNotFound)}
-	m := NewManager(nil, zap.NewNop(), r, nil, time.Minute)
+	m := NewManager(nil, zap.New(core), r, nil, time.Minute)
 	ctx := context.Background()
 
 	if _, err := m.resolveBroadcasterID(ctx, "badlogin"); err == nil {
 		t.Fatal("expected an error for a login Helix rejects")
+	}
+	if got := warns.All(); len(got) != 0 {
+		t.Errorf("a rejected login logged %d warnings, want none (debug only): %v", len(got), got)
 	}
 
 	r.id, r.err = "12345", nil
@@ -406,6 +412,30 @@ func TestResolveBroadcasterID_RejectedLoginDoesNotPauseOthers(t *testing.T) {
 	}
 	if got := r.calls.Load(); got != 2 {
 		t.Fatalf("Helix called %d times, want 2 (the rejection and the good login)", got)
+	}
+}
+
+// A resolve cut off because the manager is stopping says nothing about Twitch. Classified as an
+// outage it logged "resolves paused for every channel" on every shutdown and armed the pause.
+func TestResolveBroadcasterID_CancelledResolveIsNotAnOutage(t *testing.T) {
+	core, warns := observer.New(zap.WarnLevel)
+	r := &countingResolver{err: context.Canceled}
+	m := NewManager(nil, zap.New(core), r, nil, time.Minute)
+	stopping, stop := context.WithCancel(context.Background())
+	stop()
+
+	if _, err := m.resolveBroadcasterID(stopping, "alpha"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the cancellation passed through", err)
+	}
+	if got := warns.All(); len(got) != 0 {
+		t.Errorf("a cancelled resolve logged %d warnings, want none: %v", len(got), got)
+	}
+
+	r.id, r.err = "12345", nil
+	for _, login := range []string{"beta", "alpha"} {
+		if id, err := m.resolveBroadcasterID(context.Background(), login); err != nil || id != "12345" {
+			t.Fatalf("resolve %q after a cancelled one: id=%q err=%v, want 12345 (nothing paused or cached)", login, id, err)
+		}
 	}
 }
 

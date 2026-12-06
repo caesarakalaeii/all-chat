@@ -298,8 +298,10 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 
 // The channel manager caches a verdict on one login for an hour and treats every other failure
 // as a condition of Helix or of the app token that pauses all resolves, so the two must be told
-// apart here. A verdict on the login is an empty 200 or a 4xx about the request itself. A
-// rejected token, a timeout, a rate limit, a 5xx or a failed connection says nothing about it.
+// apart here. A verdict on the login is an empty 200, a 400 or a 404: Get Users documents 400 for
+// malformed input and nothing per login beyond that. A 403 (Client-Id and token mismatch), a
+// rejected token, a timeout, a rate limit, a 5xx or a failed connection says nothing about the
+// login; counted as a verdict, a global 403 would pin every channel for an hour.
 func TestGetUserIDByLogin_TellsLoginVerdictsFromOutages(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -313,6 +315,7 @@ func TestGetUserIDByLogin_TellsLoginVerdictsFromOutages(t *testing.T) {
 		{"app token rejected", http.StatusUnauthorized, `{"status":401,"message":"Invalid OAuth token"}`, false},
 		{"request timeout", http.StatusRequestTimeout, ``, false},
 		{"rate limited", http.StatusTooManyRequests, ``, false},
+		{"forbidden", http.StatusForbidden, `{"status":403,"message":"Client ID and OAuth token do not match"}`, false},
 		{"helix unavailable", http.StatusServiceUnavailable, ``, false},
 		{"no connection", 0, ``, false},
 	} {
