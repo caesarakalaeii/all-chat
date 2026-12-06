@@ -716,10 +716,12 @@ func main() {
 			// Censor blocked keywords before anything downstream sees the message: the
 			// credit-roll capture, the publish to overlay:{id} feeding the OBS overlay,
 			// the editor preview, the extension, the gateway replay buffer and the
-			// engagement republish all read it after this point. Not guarded on the text:
-			// event metadata can carry viewer text of its own, so an event without text
-			// and a deletion each pay one config read here.
-			maskBlockedKeywords(unified, loadOverlayConfig())
+			// engagement republish all read it after this point. Skipped when there is
+			// nothing to mask, so a message without viewer text does not pay for a
+			// config read.
+			if hasTextToMask(unified) {
+				maskBlockedKeywords(unified, loadOverlayConfig())
+			}
 
 			// Streamer send-to-all: collapse the per-platform echoes into one combined
 			// message. Reuse the shared group id (so all echoes share an id), attach the
@@ -1152,6 +1154,25 @@ func carryRawFields(unified *models.UnifiedChatMessage, rawMsg *models.RawChatMe
 // on purpose: the gateway delivers it to the moderation log only, where it has to be
 // readable to be approved or denied.
 var maskedMetadataKeys = []string{"user_input"}
+
+// hasTextToMask reports whether maskBlockedKeywords could change anything in the
+// message. The live path asks before it loads the overlay config, so a follow, a
+// like aggregate or a deletion does not cost a Postgres read per overlay. It reads
+// maskedMetadataKeys, so a key added there needs no second edit here.
+func hasTextToMask(unified *models.UnifiedChatMessage) bool {
+	if unified.Message.Text != "" {
+		return true
+	}
+	if unified.Event == nil {
+		return false
+	}
+	for _, key := range maskedMetadataKeys {
+		if value, _ := unified.Event.Metadata[key].(string); value != "" {
+			return true
+		}
+	}
+	return false
+}
 
 // maskBlockedKeywords stars out the overlay's blocked keywords in the message text
 // and in maskedMetadataKeys, when that overlay asked for masking instead of hiding
