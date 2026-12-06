@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
@@ -1146,13 +1147,31 @@ func carryRawFields(unified *models.UnifiedChatMessage, rawMsg *models.RawChatMe
 	unified.IngestedAt = rawMsg.IngestedAt
 }
 
-// maskBlockedKeywords stars out the overlay's blocked keywords in the message text,
-// when that overlay asked for masking instead of hiding the whole message (#1325).
-// It is a no-op in the default hide mode, which the overlay page still applies
-// client-side.
+// maskedMetadataKeys are the event metadata fields that repeat text a viewer typed.
+// Today that is only a Twitch redemption's user_input. A key added here must belong
+// to an event whose Message.Text is set, because the publish path skips the mask for
+// an empty text. AutoMod's held_text stays out on purpose: the gateway delivers it to
+// the moderation log only, where it has to be readable to be approved or denied.
+var maskedMetadataKeys = []string{"user_input"}
+
+// maskBlockedKeywords stars out the overlay's blocked keywords in the message text
+// and in maskedMetadataKeys, when that overlay asked for masking instead of hiding
+// the whole message (#1325). It is a no-op in the default hide mode, which the
+// overlay page still applies client-side.
 func maskBlockedKeywords(unified *models.UnifiedChatMessage, cfg router.OverlayConfig) {
 	if cfg.KeywordAction != router.KeywordActionMask {
 		return
+	}
+	if unified.Event != nil {
+		for _, key := range maskedMetadataKeys {
+			value, _ := unified.Event.Metadata[key].(string)
+			if maskedValue, valueSpans := filter.MaskKeywords(value, cfg.BannedWords); len(valueSpans) > 0 {
+				// Event.Metadata is the listener's EventData map, shared by every overlay
+				// the message fans out to, and each has its own keyword list.
+				unified.Event.Metadata = maps.Clone(unified.Event.Metadata)
+				unified.Event.Metadata[key] = maskedValue
+			}
+		}
 	}
 	masked, spans := filter.MaskKeywords(unified.Message.Text, cfg.BannedWords)
 	if len(spans) == 0 {
