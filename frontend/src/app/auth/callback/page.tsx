@@ -49,7 +49,7 @@ import { trackEvent } from '@/lib/analytics'
 import { resolveSigninPlatform, readAndClearSigninPlatform } from '@/lib/analytics-auth'
 import { isAllowedExternalRedirect } from '@/lib/auth/redirect-allowlist'
 import { InfinityLogo } from '@/components/InfinityLogo'
-import { useTranslations, type MessageKey, type MessageParams } from '@/lib/i18n'
+import { useTranslations, type MessageKey } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { archivoBlack, spaceMono } from '@/lib/fonts'
 
@@ -57,9 +57,10 @@ import { archivoBlack, spaceMono } from '@/lib/fonts'
 // words directly beneath it.
 const WARNING_GLYPH = '⚠️'
 
-// Sign-in platforms the duplicate-account refusal can name; anything else is shown verbatim.
-// Matched with find() rather than an object lookup, as in chat/auth-error, so a query value
-// like "toString" cannot resolve to a prototype member.
+// Sign-in platforms an account refusal can name. The platform arrives in the URL, so any
+// other value gets the generic message rather than appearing inside our sentence. Matched
+// with find() rather than an object lookup, as in chat/auth-error, so a query value like
+// "toString" cannot resolve to a prototype member.
 const SIGN_IN_PLATFORMS = ['twitch', 'youtube', 'kick'] as const
 
 // auth-service's refusals that name an account, each with its own explanation: the two
@@ -75,10 +76,13 @@ function AuthCallbackContent() {
   const searchParams = useSearchParams()
   const { setUser } = useAuthStore()
 
-  // The key, not the text. The stored language is restored after hydration, later than the
-  // effect below, which cannot run again (the auth code is single-use): text resolved in
-  // there stayed English under a translated button.
-  const [error, setError] = useState<{ key: MessageKey; params?: MessageParams } | null>(null)
+  // Keys, not text, translated when rendered. The stored language is restored after
+  // hydration, later than the effect below, which cannot run again (the auth code is
+  // single-use): text resolved in there stayed English under a translated button.
+  const [error, setError] = useState<{
+    key: MessageKey
+    refusal?: { username: string; platform: (typeof SIGN_IN_PLATFORMS)[number] }
+  } | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -94,18 +98,11 @@ function AuthCallbackContent() {
       if (authError) {
         const refusal = ACCOUNT_REFUSALS.find(([code]) => code === authError)
         trackEvent('signin_failed', { reason: refusal ? refusal[0] : 'backend_error' })
-        const platform = searchParams.get('platform') ?? ''
-        const known = SIGN_IN_PLATFORMS.find((p) => p === platform)
+        const platform = SIGN_IN_PLATFORMS.find((p) => p === searchParams.get('platform'))
         const username = searchParams.get('existing_username')
         setError(
-          refusal && username
-            ? {
-                key: refusal[1],
-                params: {
-                  platform: known ? t(`common.platforms.${known}`) : platform,
-                  username,
-                },
-              }
+          refusal && platform && username
+            ? { key: refusal[1], refusal: { username, platform } }
             : { key: 'auth.callback.failed' }
         )
         setLoading(false)
@@ -203,7 +200,7 @@ function AuthCallbackContent() {
     }
 
     handleCallback()
-  }, [searchParams, setUser, router, t])
+  }, [searchParams, setUser, router])
 
   return (
     <div
@@ -223,7 +220,15 @@ function AuthCallbackContent() {
         // the lanes button instead of the retired purple pill.
         <div className="lanes-panel p-8 text-center" role="alert">
           <div className="mb-4 text-5xl">{WARNING_GLYPH}</div>
-          <p className="mb-6 text-lg text-destructive">{t(error.key, error.params)}</p>
+          <p className="mb-6 text-lg text-destructive">
+            {t(
+              error.key,
+              error.refusal && {
+                username: error.refusal.username,
+                platform: t(`common.platforms.${error.refusal.platform}`),
+              }
+            )}
+          </p>
           <Link href="/#get-started" className="lanes-btn">
             {t('auth.callback.returnHome')}
           </Link>
