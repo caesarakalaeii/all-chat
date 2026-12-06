@@ -715,11 +715,10 @@ func main() {
 			// Censor blocked keywords before anything downstream sees the message: the
 			// credit-roll capture, the publish to overlay:{id} feeding the OBS overlay,
 			// the editor preview, the extension, the gateway replay buffer and the
-			// engagement republish all read it after this point. Guarded on the text so a
-			// system-only event (a raid, a follow) does not pay for a config read.
-			if unified.Message.Text != "" {
-				maskBlockedKeywords(unified, loadOverlayConfig())
-			}
+			// engagement republish all read it after this point. Not guarded on the text:
+			// event metadata can carry viewer text of its own, so an event without text
+			// and a deletion each pay one config read here.
+			maskBlockedKeywords(unified, loadOverlayConfig())
 
 			// Streamer send-to-all: collapse the per-platform echoes into one combined
 			// message. Reuse the shared group id (so all echoes share an id), attach the
@@ -1148,10 +1147,9 @@ func carryRawFields(unified *models.UnifiedChatMessage, rawMsg *models.RawChatMe
 }
 
 // maskedMetadataKeys are the event metadata fields that repeat text a viewer typed.
-// Today that is only a Twitch redemption's user_input. A key added here must belong
-// to an event whose Message.Text is set, because the publish path skips the mask for
-// an empty text. AutoMod's held_text stays out on purpose: the gateway delivers it to
-// the moderation log only, where it has to be readable to be approved or denied.
+// Today that is only a Twitch redemption's user_input. AutoMod's held_text stays out
+// on purpose: the gateway delivers it to the moderation log only, where it has to be
+// readable to be approved or denied.
 var maskedMetadataKeys = []string{"user_input"}
 
 // maskBlockedKeywords stars out the overlay's blocked keywords in the message text
