@@ -27,10 +27,11 @@ import "errors"
 // streamer: re-consenting cannot fix a Twitch outage.
 var ErrChatScopesMissing = errors.New("chat scopes missing")
 
-// ErrUserNotFound is what a UserIDResolver wraps when Twitch answered and knows no user with
-// that login (deleted or renamed account). It is the only resolve failure that says something
-// about the login itself; anything else (401, 429, 5xx, network) is about Twitch or the app
-// token and says nothing about whether the channel exists.
+// ErrUserNotFound is what a UserIDResolver wraps when Twitch gave a verdict on the login: no
+// user has it (deleted or renamed account), or Twitch rejected the request for it with a 4xx.
+// Those are the only resolve failures that say something about the login itself; anything else
+// (401, 408, 429, 5xx, network) is about Twitch or the app token, holds for every login at once,
+// and says nothing about whether the channel exists.
 var ErrUserNotFound = errors.New("twitch user not found")
 
 // errChatScopesMissingMessage is the overlay-visible hint published with the

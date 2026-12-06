@@ -234,17 +234,26 @@ A Twitch source stores the channel login and every subscription needs the broadc
 `channels/manager.go`). A channel that does not resolve gets no subscriptions at all.
 
 - A resolved id is cached for the life of the process (a Twitch user id never changes).
-- "No such user" (deleted or renamed account) is cached for 1 hour.
-- Any other failure (rejected app token, 429, 5xx, network error) is cached for 1 minute. A channel
-  added during a Twitch outage comes up within about 90s of Helix answering again: the minute,
-  plus the next 30s sync tick.
+- A verdict on the login is cached for that login for 1 hour: "no such user" (deleted or renamed
+  account), or a 4xx that rejects the request itself (any 4xx except 401, 408 and 429).
+- Anything else (rejected app token, timeout, 429, 5xx, network error) is a condition of Helix or
+  of the app token, so it holds for every login at once. It is not cached per channel. It pauses
+  all resolves for 1 minute, and the first resolve after the pause is the probe: if it fails the
+  pause starts again, if it succeeds the rest of the pass goes through.
 
-Each failed Helix call is logged at warn with the channel, the cause and `retry_in`. The cache is
-also the only floor on the retry rate, because the resolve runs once per source row and a sync
-fires on every demand change as well as every 30s: an unresolved channel costs at most one Helix
-call per minute per pod, however many overlays use it. The worst case is a restart during a Helix
-outage. Until the first demand snapshot arrives every active Twitch login counts as demanded, so
-each is retried once a minute, one request at a time.
+A Twitch outage therefore costs one Helix call per minute per pod, plus one app token request when
+the failure is a 401, however many channels are unresolved, and a sync pass stays short. The case
+this is for is a pod restarted during the outage: every active login is unresolved then, and
+retrying each would add load to the outage and, with timeouts, keep one pass busy past the next.
+A channel added during the outage comes up within about 90s of Helix answering again: the minute,
+plus the next 30s sync tick.
+
+One bad login cannot keep the pause going. Everything Helix can say about a single login is a
+verdict and stays with that channel, and the login is query-escaped, so a malformed one is rejected
+by Helix and cannot fail before the request is sent.
+
+The failed probe is logged at warn with the channel it was for and the cause, once per pause. A
+verdict is logged at warn once per hour per channel. Channels skipped during a pause log at debug.
 
 ## Architecture
 
