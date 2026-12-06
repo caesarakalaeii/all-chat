@@ -207,16 +207,62 @@ owner sockets only and never replays it. See
 ### Platform Status Indicators
 
 The listener publishes the chat channel's connection state to the `platform:status` Redis Pub/Sub
-channel (consumed by api-gateway → overlay indicators), keyed by the lowercased login to match
-`overlay_chat_sources.channel_id`:
+channel (consumed by api-gateway → overlay indicators), keyed by the lowercased login. api-gateway
+compares that key to `overlay_chat_sources.channel_id` for an exact match.
 
-- **`connected`** — published by the webhook handler when Twitch verifies the `channel.chat.message`
-  subscription (it is then `enabled` and will deliver). The login is resolved from `users.twitch_id`,
-  so any pod receiving the verification can publish it.
-- **`offline`** — published by the channel manager when the chat subscription is torn down (demand
-  lost or channel removed), and by the webhook handler on subscription revocation.
+- **`connected`** is published by the webhook handler when Twitch verifies the
+  `channel.chat.message` subscription (it is then `enabled` and will deliver), and again on
+  delivered chat, at most once per channel per 60s. The second one is what brings the indicator
+  back after an api-gateway or listener restart, since existing subscriptions are not verified
+  again.
+- **`offline`** is published by the channel manager when the chat subscription is torn down
+  (demand lost or channel removed), and by the webhook handler on subscription revocation.
+
+A verification or revocation carries only the broadcaster id and can land on any pod, so the
+handler looks the login up in the database by Twitch id (`queryLoginByBroadcasterID` in
+`webhooks/handler.go`): the Twitch-login `users` row, else the linked credential in
+`twitch_oauth_tokens` (ADR-0016). The linked lookup is what gives an account that logged in with
+Kick or YouTube its `connected` before the first chat message; a quiet channel would otherwise sit
+at "Inactive" in the monitor.
+
+Two limits: a `users` row wins even when its username predates a Twitch rename the account has not
+logged in since, and linked rows are ordered by when each login was first linked. A channel renamed
+and linked under a new login resolves to the new one; a channel renamed back to a login it linked
+before resolves to the other one, because re-linking does not move `created_at`.
 
 Without this, channels moved off IRC to EventSub would show no Twitch indicator.
+
+### Resolving Channel Logins
+
+A Twitch source stores the channel login and every subscription needs the broadcaster id, so
+`SyncChannels` resolves each demanded login through Helix `GET /users` (`resolveBroadcasterID` in
+`channels/manager.go`). A channel that does not resolve gets no subscriptions at all.
+
+- A resolved id is cached for the life of the process (a Twitch user id never changes).
+- A verdict on the login is cached for that login for 1 hour: "no such user" (deleted or renamed
+  account), a 400 (Get Users' answer to malformed input) or a 404.
+- Anything else (rejected app token, 403, timeout, 429, 5xx, network error) is a condition of Helix
+  or of the app, so it holds for every login at once. It is not cached per channel. It pauses all
+  resolves for 1 minute, and the first resolve after the pause is the probe: if it fails the pause
+  starts again, if it succeeds the rest of the pass goes through.
+
+A Twitch outage therefore costs one resolve call to Helix per pod per pause, plus one app token
+request when the failure is a 401, however many channels are unresolved, and a sync pass stays
+short. Probes land 60 to 90s apart: the 60s pause, then the next 30s sync tick. The pause covers
+resolves only; subscribe and delete calls for channels that are already resolved are not paused and
+keep their own retries. The case this is for is a pod restarted during the outage: every active
+login is unresolved then, and retrying each would add load to the outage and, with timeouts, keep
+one pass busy past the next. A channel added during the outage comes up within about 90s of Helix
+answering again.
+
+One bad login cannot keep the pause going on its own answers: a 400 or 404 for it is a verdict and
+stays with that channel, and the login is query-escaped, so a malformed one reaches Helix and gets
+its 400 instead of failing before the request is sent. A login whose lookup times out or gets a
+5xx re-arms the pause like any outage.
+
+The failed probe is logged at warn with the channel it was for and the cause, once per pause. A
+verdict and the channels skipped during a pause log at debug. A resolve cut off by shutdown is
+neither: it is not logged, cached or counted as a failed probe.
 
 ## Architecture
 
