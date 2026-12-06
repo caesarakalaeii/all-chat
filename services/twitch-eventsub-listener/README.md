@@ -207,14 +207,23 @@ owner sockets only and never replays it. See
 ### Platform Status Indicators
 
 The listener publishes the chat channel's connection state to the `platform:status` Redis Pub/Sub
-channel (consumed by api-gateway → overlay indicators), keyed by the lowercased login to match
-`overlay_chat_sources.channel_id`:
+channel (consumed by api-gateway → overlay indicators), keyed by the lowercased login. api-gateway
+compares that key to `overlay_chat_sources.channel_id` for an exact match.
 
-- **`connected`** — published by the webhook handler when Twitch verifies the `channel.chat.message`
-  subscription (it is then `enabled` and will deliver). The login is resolved from `users.twitch_id`,
-  so any pod receiving the verification can publish it.
-- **`offline`** — published by the channel manager when the chat subscription is torn down (demand
-  lost or channel removed), and by the webhook handler on subscription revocation.
+- **`connected`** is published by the webhook handler when Twitch verifies the
+  `channel.chat.message` subscription (it is then `enabled` and will deliver), and again on
+  delivered chat, at most once per channel per 60s. The second one is what brings the indicator
+  back after an api-gateway or listener restart, since existing subscriptions are not verified
+  again.
+- **`offline`** is published by the channel manager when the chat subscription is torn down
+  (demand lost or channel removed), and by the webhook handler on subscription revocation.
+
+A verification or revocation carries only the broadcaster id and can land on any pod, so the
+handler looks the login up in the database (`queryLoginByBroadcasterID` in `webhooks/handler.go`):
+the Twitch-login `users` row, else the linked credential in `twitch_oauth_tokens` (ADR-0016), newest
+row first so a renamed channel resolves to its current login. The linked lookup is what gives an
+account that logged in with Kick or YouTube its `connected` before the first chat message; a quiet
+channel would otherwise sit at "Inactive" in the monitor.
 
 Without this, channels moved off IRC to EventSub would show no Twitch indicator.
 

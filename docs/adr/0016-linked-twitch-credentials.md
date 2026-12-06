@@ -2,7 +2,7 @@
 
 **Date**: 2026-06-13
 **Status**: Accepted
-**Revised**: 2026-11-18 (linked platform ids persisted and backfilled; disconnect clears them)
+**Revised**: 2026-12-06 (chat status on subscription verification and revocation resolves linked accounts)
 **Deciders**: All-Chat Platform Team
 
 ## Context
@@ -17,6 +17,7 @@ Consumers check both credential sources:
 
 - overlay-manager `chat_via_eventsub`: the predicate ORs an exists over `twitch_oauth_tokens` with `user:read:chat` granted and unexpired, so the frontend badge turns green for linked accounts.
 - twitch-eventsub-listener `SyncChannels`: a `LEFT JOIN LATERAL` unions both sources per channel and picks one credential, preferring the one that is chat-scoped and unexpired (users row breaks ties).
+- twitch-eventsub-listener webhook handler: the chat indicator's `platform:status` is keyed by login, but a subscription verification or revocation carries only the broadcaster id. `queryLoginByBroadcasterID` reads the Twitch-login users row (`twitch_id` with `auth_provider = 'twitch'`), else `twitch_oauth_tokens.twitch_login` by `twitch_user_id`, newest row first so a channel renamed and linked again resolves to its current login. The `auth_provider` filter stays: linking records `twitch_id` on the linking account's users row too, and that row's username is not a Twitch login.
 - token-refresh-service: token type `twitch_link` flows through the standard batch loop (`GetExpiringTwitchLinkTokens`/`UpdateTwitchLinkTokens`/`MarkTwitchLinkTokenPermanentlyFailed`, same 48-hour recovery window and 30-day permanent-fail suppression).
 
 Retention: the pg_cron cleanup that used to delete expired rows was removed (migration 118) and the retention-sweeper (ADR-0089) deliberately leaves them: expiry alone does not prove the credential is dead, and a live row still anchors EventSub eligibility. Rows cascade from `users` on account deletion.
@@ -33,6 +34,6 @@ Alternatives rejected: matching on `users.twitch_id` after fixing ID persistence
 
 ## Verification
 
-`platform_auth_v2_link_test.go` (storage decision, persistence), `source_repo_test.go` (predicate on linked rows), `query_test.go` (credential selection incl. linked-beats-scope-less), token-refresh-service query-guard and routing tests, migration rerun idempotency (`migrations_rerun_test.go`).
+`platform_auth_v2_link_test.go` (storage decision, persistence), `source_repo_test.go` (predicate on linked rows), `query_test.go` (credential selection incl. linked-beats-scope-less), `handler_status_test.go` (chat status for a linked account on verification and revocation), token-refresh-service query-guard and routing tests, migration rerun idempotency (`migrations_rerun_test.go`).
 
 Related: ADR-0015 (partition), ADR-0026 (IRC deprecation), ADR-0089 (retention), ADR-0090 (disconnect).

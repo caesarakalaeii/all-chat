@@ -373,9 +373,30 @@ func conditionBroadcasterID(condition map[string]interface{}) string {
 	return ""
 }
 
+// queryLoginByBroadcasterID finds a broadcaster's login in the same two places the channel
+// manager takes a channel's credential from (channels.QueryActiveTwitchChannelCredentials,
+// ADR-0016): the Twitch-login users row, else the Twitch credential an account with another login
+// provider linked. The auth_provider filter is load-bearing: a linked account's users row carries
+// the twitch_id too, but its username is the Kick or YouTube name. A channel renamed and linked
+// again has one linked row per login, and the newest row holds the login Twitch uses now.
+const queryLoginByBroadcasterID = `
+	SELECT c.login
+	FROM (
+		SELECT u.username AS login, 1 AS pri, u.created_at
+		FROM users u
+		WHERE u.twitch_id = $1 AND u.auth_provider = 'twitch'
+		UNION ALL
+		SELECT t.twitch_login, 2, t.created_at
+		FROM twitch_oauth_tokens t
+		WHERE t.twitch_user_id = $1
+	) c
+	ORDER BY c.pri, c.created_at DESC
+	LIMIT 1
+`
+
 // resolveLogin maps a Twitch broadcaster id to its login (the key api-gateway matches against
-// overlay_chat_sources.channel_id, and the key chat-ownership claims use). Returns "" when the
-// broadcaster is not a registered all-chat Twitch user. The webhook may land on any pod, so this
+// overlay_chat_sources.channel_id, and the key chat-ownership claims use). Returns "" when no
+// account logged in with or linked that Twitch channel. The webhook may land on any pod, so this
 // always reads the DB rather than an in-memory channel map.
 func (h *Handler) resolveLogin(broadcasterID string) string {
 	// db may be nil (the other optional collaborators already are). Without this guard a revocation
@@ -388,8 +409,7 @@ func (h *Handler) resolveLogin(broadcasterID string) string {
 	defer cancel()
 
 	var login string
-	if err := h.db.QueryRow(ctx,
-		"SELECT username FROM users WHERE twitch_id = $1 AND auth_provider = 'twitch'", broadcasterID).Scan(&login); err != nil {
+	if err := h.db.QueryRow(ctx, queryLoginByBroadcasterID, broadcasterID).Scan(&login); err != nil {
 		h.logger.Debug("Could not resolve login for broadcaster",
 			zap.String("broadcaster_id", broadcasterID), zap.Error(err))
 		return ""
