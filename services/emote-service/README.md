@@ -28,7 +28,7 @@ The Emote Service fetches and caches third-party emotes from multiple providers 
 
 **Query Parameters**:
 - `platform` (optional): Platform name (twitch, youtube, kick, tiktok). When set to non-Twitch platform, Twitch global emotes are included.
-- `user_id` (optional): User ID for user-specific emotes (currently 7TV only).
+- `user_id` (optional): User ID for user-specific emotes (currently 7TV only). The channel's 7TV set comes from the same cache entry as a request without `user_id`; only the chatter's own set is looked up, in parallel, and cached per chatter (`7tv:user:{platform}:{user_id}`). A failed chatter lookup still returns the channel's emotes (ADR-0095).
 
 **Example**:
 ```bash

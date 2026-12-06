@@ -336,6 +336,12 @@ normalizers := map[string]normalizer.Normalizer{
    - A per-user write with no channel entry yet seeds that entry first from its
      own channel-only lookup, since on a channel whose chatters are all Twitch
      or Kick nothing else ever writes it (`seedChannelEntry`)
+   - A message never waits for the chatter's own set (ADR-0095): with the
+     per-user key missing and the channel key cached, the message gets the
+     channel's emotes at once and the chatter's own set is fetched in the
+     background for their next message. Background fetches (this and
+     stale-entry refreshes) are capped at `maxBackgroundFetches` per pod; one
+     skipped for want of a slot is retried by the next message
 
 4. **Viewer Identity Enrichment** (`enricher/viewer_badge_enricher.go`):
    - Resolve All-Chat platform identity (name_color, avatar frame/flair, admin/premium badges)

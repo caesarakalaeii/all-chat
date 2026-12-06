@@ -89,15 +89,20 @@ func TestClientHandlesHelloMessage(t *testing.T) {
 	// Give it time to process HELLO
 	time.Sleep(100 * time.Millisecond)
 
+	// handleHello writes these under client.mu while readMessages is running.
+	client.mu.Lock()
+	sessionID, heartbeatInterval := client.sessionID, client.heartbeatInterval
+	client.mu.Unlock()
+
 	// Verify session ID was set
-	if client.sessionID != "test-session" {
-		t.Errorf("Expected session ID to be 'test-session', got '%s'", client.sessionID)
+	if sessionID != "test-session" {
+		t.Errorf("Expected session ID to be 'test-session', got '%s'", sessionID)
 	}
 
 	// Verify heartbeat interval was set
 	expectedInterval := 30 * time.Second
-	if client.heartbeatInterval != expectedInterval {
-		t.Errorf("Expected heartbeat interval to be %v, got %v", expectedInterval, client.heartbeatInterval)
+	if heartbeatInterval != expectedInterval {
+		t.Errorf("Expected heartbeat interval to be %v, got %v", expectedInterval, heartbeatInterval)
 	}
 
 	client.Close()

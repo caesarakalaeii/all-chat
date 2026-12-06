@@ -112,5 +112,6 @@ ADRs capture single architectural decisions: their context, the decision taken, 
 | [0092](./0092-distroless-runtime-images.md) | Distroless runtime images | Accepted | Service images run distroless instead of Alpine. |
 | [0093](./0093-support-bot-on-claude-hands-fixes-to-caterpillar.md) | Support bot runs on Claude and hands confirmed fixes to Caterpillar | Accepted | The support bot answered via Claude and hands confirmed fixes onward. |
 | [0094](./0094-kick-events-from-realtime-feed-and-official-webhooks.md) | Kick events come from the realtime feed and from Kick's official webhooks | Accepted | Subscriptions, gifted subs and hosts are read from the chat feed; follows and KICKs gifts from signed webhooks kept subscribed per Kick source with an app token. |
+| [0095](./0095-emote-enrichment-never-waits-on-a-chatters-own-7tv-set.md) | Emote enrichment never waits on a chatter's own 7TV set | Accepted | emote-service reuses the cached channel set and looks up only the chatter's own; message-processor serves the channel set at once and fetches the chatter's in the background. |
 
 ADR numbers are shared with the deployment repository (0021, 0022 and 0085 live there), so gaps in this list are expected.

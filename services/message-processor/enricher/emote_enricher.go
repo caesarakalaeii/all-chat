@@ -157,6 +157,14 @@ func (c *HTTPEmoteClient) GetEmotesForChannelWithUser(ctx context.Context, chann
 	return emoteResp.Emotes, nil
 }
 
+// maxBackgroundFetches bounds the emote-service lookups running in the
+// background per pod. A raid brings hundreds of new chatters at once, and each
+// one's own set is looked up in the background; unbounded, that burst would
+// all land on emote-service and 7TV together. It matches the consumer's
+// DefaultProcessConcurrency, which bounded the same lookups when they still
+// ran synchronously.
+const maxBackgroundFetches = 16
+
 // Enricher enriches messages with third-party emotes
 type Enricher struct {
 	client           EmoteServiceClient
@@ -166,14 +174,17 @@ type Enricher struct {
 	// refreshing tracks cache keys with an in-flight background refresh so a burst
 	// of messages on a channel with a stale entry only triggers one re-fetch.
 	refreshing sync.Map
+	// backgroundSlots holds one token per running background fetch.
+	backgroundSlots chan struct{}
 }
 
 // NewEnricher creates a new emote enricher
 func NewEnricher(client EmoteServiceClient, cacheStore cache.Store, logger *zap.Logger) *Enricher {
 	return &Enricher{
-		client: client,
-		cache:  cacheStore,
-		logger: logger,
+		client:          client,
+		cache:           cacheStore,
+		logger:          logger,
+		backgroundSlots: make(chan struct{}, maxBackgroundFetches),
 	}
 }
 
@@ -334,6 +345,23 @@ func (e *Enricher) fetchEmotes(ctx context.Context, channel, platform, userID, t
 				e.refreshAsync(channel, platform, "", twitchChannel)
 			}
 			return entry.Emotes, nil
+		case userID != "" && errors.Is(err, cache.ErrCacheMiss):
+			// The chatter's own half is missing (a new chatter, or their entry
+			// expired). Don't hold the message for that lookup, a 7TV round trip of
+			// 0.2-1s: serve the channel's set if it is cached and fetch the
+			// chatter's own in the background, ready for their next message.
+			channelEntry, chErr := e.cache.GetEntry(ctx, channel)
+			if chErr != nil {
+				break // no channel set to serve either; fetch it all below
+			}
+			if e.processorMetrics != nil && !synthetic {
+				e.processorMetrics.RecordEmoteCacheOperation("message-processor", "miss", "all")
+			}
+			e.refreshAsync(channel, platform, userID, twitchChannel)
+			if channelEntry.Stale {
+				e.refreshAsync(channel, platform, "", twitchChannel)
+			}
+			return channelEntry.Emotes, nil
 		case !errors.Is(err, cache.ErrCacheMiss):
 			e.logger.Warn("Emote cache error",
 				zap.String("channel", channel),
@@ -574,19 +602,28 @@ func (e *Enricher) fetchFromService(ctx context.Context, channel, platform, user
 	return converted, nil
 }
 
-// refreshAsync re-fetches emotes for a stale cache entry in the background and
-// repopulates the cache. It is rate-limited to one in-flight refresh per cache
-// key so a burst of messages doesn't stampede the emote service. The refresh
-// runs on a fresh context independent of any message so it can't be cancelled
-// by the message that triggered it returning.
+// refreshAsync fetches emotes for a stale or missing cache entry in the
+// background and repopulates the cache. It is rate-limited to one in-flight
+// refresh per cache key so a burst of messages doesn't stampede the emote
+// service, and to maxBackgroundFetches overall; a fetch skipped for want of a
+// slot is retried by the key's next message. The refresh runs on a fresh
+// context independent of any message so it can't be cancelled by the message
+// that triggered it returning.
 func (e *Enricher) refreshAsync(channel, platform, userID, twitchChannel string) {
 	key := channel + "\x00" + userID
 	if _, inFlight := e.refreshing.LoadOrStore(key, struct{}{}); inFlight {
 		return
 	}
+	select {
+	case e.backgroundSlots <- struct{}{}:
+	default:
+		e.refreshing.Delete(key)
+		return
+	}
 
 	go func() {
 		defer e.refreshing.Delete(key)
+		defer func() { <-e.backgroundSlots }()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
