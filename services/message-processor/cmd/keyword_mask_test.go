@@ -19,8 +19,10 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/caesar/all-chat/services/message-processor/models"
@@ -120,6 +122,49 @@ func TestMaskBlockedKeywords(t *testing.T) {
 		assert.Equal(t, "clean Kappa", unified.Message.Text)
 		assert.Len(t, unified.Message.Emotes, 1)
 	})
+
+	// Whether the copy in event metadata is censored must not hinge on the message
+	// also having a text, which is what the live path used to check before masking.
+	t.Run("masks event metadata when the message has no text", func(t *testing.T) {
+		unified := &models.UnifiedChatMessage{Event: &models.EventInfo{
+			Metadata: map[string]interface{}{"user_input": "pure spam here"},
+		}}
+
+		maskBlockedKeywords(unified, maskSpam)
+
+		assert.Equal(t, "pure **** here", unified.Event.Metadata["user_input"])
+	})
+}
+
+// Emote positions are byte offsets into the text. A star is one byte and the character
+// it replaces can be up to four, so masking a keyword with such characters moves
+// everything after it, and an emote left on its old offsets draws over the wrong text.
+func TestMaskBlockedKeywords_KeepsLaterEmotesOnTheirText(t *testing.T) {
+	cases := []struct{ name, keyword, text, want string }{
+		{"two-byte character", "scheiße", "scheiße Kappa lol", "******* Kappa lol"},
+		{"four-byte character", "spam😀", "spam😀 Kappa lol", "***** Kappa lol"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			start := strings.Index(tc.text, "Kappa")
+			unified := &models.UnifiedChatMessage{Message: models.MessageInfo{
+				Text:   tc.text,
+				Emotes: []models.Emote{{Code: "Kappa", Positions: [][]int{{start, start + len("Kappa") - 1}}}},
+			}}
+
+			maskBlockedKeywords(unified, router.OverlayConfig{
+				BannedWords:   []string{tc.keyword},
+				KeywordAction: router.KeywordActionMask,
+			})
+
+			require.Equal(t, tc.want, unified.Message.Text)
+			require.Len(t, unified.Message.Emotes, 1)
+			first, last := unified.Message.Emotes[0].Positions[0][0], unified.Message.Emotes[0].Positions[0][1]
+			assert.Equal(t, "Kappa", unified.Message.Text[first:last+1], "as byte offsets, the unit the backend writes")
+			units := utf16.Encode([]rune(unified.Message.Text))
+			assert.Equal(t, "Kappa", string(utf16.Decode(units[first:last+1])), "as UTF-16 code units, the unit the overlay page slices by")
+		})
+	}
 }
 
 // promauto panics on a second registration, so every test here shares one.
