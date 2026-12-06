@@ -311,35 +311,101 @@ func TestResolveBroadcasterID_UserNotFoundCachedForAnHour(t *testing.T) {
 	}
 }
 
-// On 2026-11-03 Twitch rejected the app token for hours, and every channel added in that window
-// stayed unresolvable for an hour after each attempt, with nothing above debug in the logs. A
-// failure that says nothing about the login (401, 429, 5xx, network) must be retried as soon as
-// Helix answers again. It must still not be retried on every call: the resolve runs once per
-// source row per sync, and a sync also fires on every demand change.
-func TestResolveBroadcasterID_TransientErrorRetriedAfterShortBackoff(t *testing.T) {
+// ageResolvePause moves the shared resolve pause d into the past, standing in for d of wall-clock
+// time since the failed probe.
+func ageResolvePause(m *Manager, d time.Duration) {
+	m.resolveMu.Lock()
+	defer m.resolveMu.Unlock()
+	m.resolvePausedUntil = m.resolvePausedUntil.Add(-d)
+}
+
+// On 2026-11-03 Twitch rejected the app token for hours. A rejected token, a 429, a 5xx or a
+// network error is a condition of Helix or of our token, so it holds for every login at once:
+// one failed probe must stand for all of them. A pod restarted in that outage has every active
+// login unresolved, and retrying each one, each also requesting a fresh app token, would add
+// load to the outage and stall the sync pass.
+func TestResolveBroadcasterID_TransientFailurePausesEveryLogin(t *testing.T) {
 	core, logs := observer.New(zap.WarnLevel)
 	r := &countingResolver{err: errors.New("API returned status 401: invalid OAuth token")}
 	m := NewManager(nil, zap.New(core), r, nil, time.Minute)
 	ctx := context.Background()
-
-	for i := 0; i < 3; i++ {
-		if _, err := m.resolveBroadcasterID(ctx, "newchannel"); err == nil {
-			t.Fatalf("expected error on resolve %d", i)
+	resolveAll := func(logins ...string) {
+		t.Helper()
+		for _, login := range logins {
+			if _, err := m.resolveBroadcasterID(ctx, login); err == nil {
+				t.Fatalf("resolve %q: expected an error while Twitch rejects the app token", login)
+			}
 		}
 	}
+
+	resolveAll("alpha", "beta", "alpha", "gamma")
 	if got := r.calls.Load(); got != 1 {
-		t.Fatalf("resolver called %d times back to back, want 1 (an outage must not become a Helix hot loop)", got)
+		t.Errorf("Helix called %d times for four resolves in one pause window, want 1 probe", got)
 	}
-	warns := logs.FilterField(zap.String("channel", "newchannel")).All()
-	if len(warns) != 1 || !strings.Contains(fmt.Sprint(warns[0].ContextMap()["error"]), "status 401") {
-		t.Errorf("want one warning naming the channel and the cause, got %v", warns)
+	warns := logs.All()
+	if len(warns) != 1 || warns[0].ContextMap()["channel"] != "alpha" ||
+		!strings.Contains(fmt.Sprint(warns[0].ContextMap()["error"]), "status 401") {
+		t.Errorf("want one warning for the window, naming the probed channel and the cause, got %v", warns)
+	}
+
+	ageResolvePause(m, 2*time.Minute)
+	resolveAll("beta", "gamma", "alpha")
+	if got := r.calls.Load(); got != 2 {
+		t.Errorf("Helix called %d times over two pause windows, want 2 (one probe each)", got)
+	}
+	if got := logs.Len(); got != 2 {
+		t.Errorf("%d warnings over two pause windows, want 2 (one per failed probe, none per skipped channel)", got)
+	}
+}
+
+// The pause must end by itself: once the window has run out the next resolve is the probe, and
+// when it succeeds every other login goes through in the same pass, including the one whose
+// failure started the pause.
+func TestResolveBroadcasterID_ResolvesResumeAfterPause(t *testing.T) {
+	r := &countingResolver{err: errors.New("API returned status 503: service unavailable")}
+	m := NewManager(nil, zap.NewNop(), r, nil, time.Minute)
+	ctx := context.Background()
+
+	if _, err := m.resolveBroadcasterID(ctx, "alpha"); err == nil {
+		t.Fatal("expected an error while Helix is down")
 	}
 
 	r.id, r.err = "12345", nil
-	ageNegativeCache(m, "newchannel", 2*time.Minute)
-	id, err := m.resolveBroadcasterID(ctx, "newchannel")
-	if err != nil || id != "12345" {
-		t.Fatalf("two minutes after a transient failure: id=%q err=%v, want 12345 (only \"no such user\" is cached for resolveNegativeTTL)", id, err)
+	if _, err := m.resolveBroadcasterID(ctx, "beta"); err == nil {
+		t.Error("resolved another login inside the pause window, want no Helix call before the window ends")
+	}
+
+	ageResolvePause(m, 2*time.Minute)
+	for _, login := range []string{"beta", "alpha"} {
+		if id, err := m.resolveBroadcasterID(ctx, login); err != nil || id != "12345" {
+			t.Fatalf("resolve %q after the pause: id=%q err=%v, want 12345", login, id, err)
+		}
+	}
+}
+
+// A login Helix rejects outright (a 400 for the request, or no such user) is that login's
+// problem alone. If it armed the shared pause, one bad source sorted first would be the probe of
+// every window and nothing behind it would ever resolve.
+func TestResolveBroadcasterID_RejectedLoginDoesNotPauseOthers(t *testing.T) {
+	r := &countingResolver{err: fmt.Errorf("%w: badlogin: API returned status 400", ErrUserNotFound)}
+	m := NewManager(nil, zap.NewNop(), r, nil, time.Minute)
+	ctx := context.Background()
+
+	if _, err := m.resolveBroadcasterID(ctx, "badlogin"); err == nil {
+		t.Fatal("expected an error for a login Helix rejects")
+	}
+
+	r.id, r.err = "12345", nil
+	if id, err := m.resolveBroadcasterID(ctx, "goodlogin"); err != nil || id != "12345" {
+		t.Fatalf("resolve right after another login was rejected: id=%q err=%v, want 12345", id, err)
+	}
+
+	ageNegativeCache(m, "badlogin", 59*time.Minute)
+	if _, err := m.resolveBroadcasterID(ctx, "badlogin"); err == nil {
+		t.Fatal("rejected login resolved within the hour, want it negatively cached")
+	}
+	if got := r.calls.Load(); got != 2 {
+		t.Fatalf("Helix called %d times, want 2 (the rejection and the good login)", got)
 	}
 }
 

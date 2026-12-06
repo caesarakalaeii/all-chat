@@ -110,9 +110,10 @@ type Manager struct {
 	// results are cached for the process lifetime. resolveNeg holds, per login whose last
 	// resolve failed, the time before which it is not tried again (see resolveBroadcasterID).
 	// This avoids hitting the Twitch API for every source on every sync.
-	resolveMu    sync.Mutex
-	resolveCache map[string]string
-	resolveNeg   map[string]time.Time
+	resolveMu          sync.Mutex
+	resolveCache       map[string]string
+	resolveNeg         map[string]time.Time
+	resolvePausedUntil time.Time
 
 	// syncSignal triggers an immediate (coalesced) SyncChannels when demand changes, so a
 	// newly-connected overlay's channel is subscribed without waiting for the periodic tick.

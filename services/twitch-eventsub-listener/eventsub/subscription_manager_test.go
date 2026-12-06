@@ -296,31 +296,61 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// The channel manager caches "no such user" for an hour and retries every other failure within
-// minutes, so the two must be told apart here. Only an empty 200 is Twitch saying the login does
-// not exist; a rejected app token or a Helix outage says nothing about the channel.
-func TestGetUserIDByLogin_OnlyEmptyResultIsUserNotFound(t *testing.T) {
+// The channel manager caches a verdict on one login for an hour and treats every other failure
+// as a condition of Helix or of the app token that pauses all resolves, so the two must be told
+// apart here. A verdict on the login is an empty 200 or a 4xx about the request itself. A
+// rejected token, a timeout, a rate limit, a 5xx or a failed connection says nothing about it.
+func TestGetUserIDByLogin_TellsLoginVerdictsFromOutages(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		status   int
-		body     string
-		notFound bool
+		name         string
+		status       int // 0: the request never gets an answer
+		body         string
+		loginVerdict bool
 	}{
 		{"no such user", http.StatusOK, `{"data":[]}`, true},
+		{"request rejected", http.StatusBadRequest, `{"status":400,"message":"Invalid login names, emails or IDs in request"}`, true},
+		{"not found", http.StatusNotFound, ``, true},
 		{"app token rejected", http.StatusUnauthorized, `{"status":401,"message":"Invalid OAuth token"}`, false},
+		{"request timeout", http.StatusRequestTimeout, ``, false},
+		{"rate limited", http.StatusTooManyRequests, ``, false},
 		{"helix unavailable", http.StatusServiceUnavailable, ``, false},
+		{"no connection", 0, ``, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sm := NewSubscriptionManager("client-id", "client-secret", "webhook-secret", "https://example.com/callback", zap.NewNop())
 			sm.accessToken = "app-token"
 			sm.tokenExpiry = time.Now().Add(time.Hour)
 			sm.httpClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				if tc.status == 0 {
+					return nil, errors.New("dial tcp: connection refused")
+				}
 				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			})}
 
 			_, err := sm.GetUserIDByLogin(context.Background(), "somelogin")
 			require.Error(t, err)
-			require.Equal(t, tc.notFound, errors.Is(err, channels.ErrUserNotFound), "err = %v", err)
+			require.Equal(t, tc.loginVerdict, errors.Is(err, channels.ErrUserNotFound), "err = %v", err)
 		})
 	}
+}
+
+// A stored login Twitch could never have issued (a pasted newline, a URL with its own query)
+// must still reach Helix as that login, so Helix rejects it and the rejection stays with that
+// one channel. Spliced into the URL unescaped, a control character fails before any request is
+// sent, which looks like an outage and would pause every other login, every window, for good.
+func TestGetUserIDByLogin_SendsAnyLoginAsOneQueryValue(t *testing.T) {
+	const login = "bad\nlogin&id=1"
+	var sent string
+	sm := NewSubscriptionManager("client-id", "client-secret", "webhook-secret", "https://example.com/callback", zap.NewNop())
+	sm.accessToken = "app-token"
+	sm.tokenExpiry = time.Now().Add(time.Hour)
+	sm.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		sent = r.URL.Query().Get("login")
+		require.Empty(t, r.URL.Query().Get("id"), "the login must not be able to add a parameter")
+		return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader(``))}, nil
+	})}
+
+	_, err := sm.GetUserIDByLogin(context.Background(), login)
+	require.Equal(t, login, sent, "err = %v", err)
+	require.ErrorIs(t, err, channels.ErrUserNotFound)
 }
