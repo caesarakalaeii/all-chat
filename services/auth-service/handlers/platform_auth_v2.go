@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -41,9 +42,12 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// ErrDuplicateAccount is returned when a new registration is blocked because
-// an existing account already has a matching platform source configured.
+// ErrDuplicateAccount is returned when a new registration is blocked because an
+// existing account already has a matching platform source configured, or already
+// uses the username. Code is the ?error= value the frontend callback page picks
+// its explanation by.
 type ErrDuplicateAccount struct {
+	Code             string
 	ExistingUsername string
 	Platform         string
 	Message          string
@@ -985,15 +989,22 @@ func (h *PlatformAuthHandlerV2) HandleCallback(platform oauth.Platform) gin.Hand
 			if err != nil {
 				var dupErr *ErrDuplicateAccount
 				if errors.As(err, &dupErr) {
-					h.logger.Warn("Duplicate account registration blocked",
-						zap.String("platform", string(platform)),
-						zap.String("existing_username", dupErr.ExistingUsername),
-					)
-					redirectURL := fmt.Sprintf("%s/auth/callback?error=duplicate_account&existing_username=%s&platform=%s",
-						origin,
-						dupErr.ExistingUsername,
-						dupErr.Platform,
-					)
+					if dupErr.Code == "username_taken" {
+						h.logger.Warn("Login refused: another account already uses the handle as its username",
+							zap.String("platform", string(platform)),
+							zap.String("handle", dupErr.ExistingUsername),
+						)
+					} else {
+						h.logger.Warn("Duplicate account registration blocked",
+							zap.String("platform", string(platform)),
+							zap.String("existing_username", dupErr.ExistingUsername),
+						)
+					}
+					redirectURL := origin + "/auth/callback?" + url.Values{
+						"error":             {dupErr.Code},
+						"existing_username": {dupErr.ExistingUsername},
+						"platform":          {dupErr.Platform},
+					}.Encode()
 					h.redirectWithTombstone(c, platform, oauthState.CSRFToken, redirectURL)
 					return
 				}
@@ -1293,11 +1304,8 @@ func (h *PlatformAuthHandlerV2) getOrCreateUser(
 	var err error
 
 	// Try to get existing user based on platform
-	// Facebook and Instagram logins have no users-table platform ID column
-	// (like Discord); an existing same-provider account is found by
-	// auth_provider + username.
 	if platform == oauth.PlatformFacebook || platform == oauth.PlatformInstagram {
-		user, err = h.userRepo.GetByUsername(ctx, platformUser.GetUsername())
+		user, err = h.userRepo.GetByMetaUserID(ctx, platformUser.GetID())
 	} else {
 		switch platform {
 		case oauth.PlatformTwitch:
@@ -1311,6 +1319,12 @@ func (h *PlatformAuthHandlerV2) getOrCreateUser(
 		}
 	}
 	if err != nil {
+		// Only "no such account" may lead to an insert. After any other failure the
+		// account may well exist, so the login fails instead of creating a second one.
+		if !errors.Is(err, repository.ErrUserNotFound) {
+			return nil, fmt.Errorf("failed to look up user: %w", err)
+		}
+
 		// For YouTube login flow, channel info was skipped to save quota.
 		// Now that we know this is a NEW user, fetch it for duplicate detection.
 		if platform == oauth.PlatformYouTube && youtubeChannel == nil {
@@ -1344,6 +1358,7 @@ func (h *PlatformAuthHandlerV2) getOrCreateUser(
 					zap.String("channel_id", sourceChannelID),
 					zap.String("existing_username", existingUsername))
 				return nil, &ErrDuplicateAccount{
+					Code:             "duplicate_account",
 					ExistingUsername: existingUsername,
 					Platform:         string(platform),
 					Message: fmt.Sprintf(
@@ -1381,6 +1396,19 @@ func (h *PlatformAuthHandlerV2) getOrCreateUser(
 		}
 
 		if err := h.userRepo.Create(ctx, user); err != nil {
+			// The same handle on two platforms can belong to two people, so a taken
+			// username proves nothing about who is logging in. The refusal names only
+			// what the visitor brought: nothing is read from, linked to or written
+			// onto the account that holds the name, and no session follows.
+			if errors.Is(err, repository.ErrUsernameTaken) {
+				return nil, &ErrDuplicateAccount{
+					Code:             "username_taken",
+					ExistingUsername: user.Username,
+					Platform:         string(platform),
+					Message: fmt.Sprintf("the username '%s' of this %s login is already used by another account",
+						user.Username, platform),
+				}
+			}
 			return nil, fmt.Errorf("failed to create user: %w", err)
 		}
 
