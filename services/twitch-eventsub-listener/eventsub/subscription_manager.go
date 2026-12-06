@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/caesar/all-chat/services/twitch-eventsub-listener/channels"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"go.uber.org/zap"
@@ -880,7 +881,7 @@ func (sm *SubscriptionManager) GetUserIDByLogin(ctx context.Context, login strin
 	}
 
 	if len(result.Data) == 0 {
-		return "", fmt.Errorf("user not found: %s", login)
+		return "", fmt.Errorf("%w: %s", channels.ErrUserNotFound, login)
 	}
 
 	return result.Data[0].ID, nil

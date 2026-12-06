@@ -227,6 +227,25 @@ channel would otherwise sit at "Inactive" in the monitor.
 
 Without this, channels moved off IRC to EventSub would show no Twitch indicator.
 
+### Resolving Channel Logins
+
+A Twitch source stores the channel login and every subscription needs the broadcaster id, so
+`SyncChannels` resolves each demanded login through Helix `GET /users` (`resolveBroadcasterID` in
+`channels/manager.go`). A channel that does not resolve gets no subscriptions at all.
+
+- A resolved id is cached for the life of the process (a Twitch user id never changes).
+- "No such user" (deleted or renamed account) is cached for 1 hour.
+- Any other failure (rejected app token, 429, 5xx, network error) is cached for 1 minute. A channel
+  added during a Twitch outage comes up within about 90s of Helix answering again: the minute,
+  plus the next 30s sync tick.
+
+Each failed Helix call is logged at warn with the channel, the cause and `retry_in`. The cache is
+also the only floor on the retry rate, because the resolve runs once per source row and a sync
+fires on every demand change as well as every 30s: an unresolved channel costs at most one Helix
+call per minute per pod, however many overlays use it. The worst case is a restart during a Helix
+outage. Until the first demand snapshot arrives every active Twitch login counts as demanded, so
+each is retried once a minute, one request at a time.
+
 ## Architecture
 
 ```

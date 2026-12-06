@@ -61,7 +61,9 @@ type SubscriptionCallback func(broadcasterID string, accessToken string, action 
 // went missing does one Twitch API call per pass, so this bounds that repair traffic.
 const ChatSubscriptionReconcileInterval = 5 * time.Minute
 
-// UserIDResolver resolves Twitch usernames to user IDs
+// UserIDResolver resolves Twitch usernames to user IDs. It wraps ErrUserNotFound when Twitch
+// answered that the login does not exist, and for no other failure: the manager caches that
+// answer for an hour.
 type UserIDResolver interface {
 	GetUserIDByLogin(ctx context.Context, login string) (string, error)
 }
@@ -105,9 +107,9 @@ type Manager struct {
 	assignmentMu      sync.RWMutex
 
 	// Resolve cache: login → broadcaster_id. A Twitch user ID is immutable, so positive
-	// results are cached for the process lifetime; unresolvable logins (deleted/invalid
-	// accounts) are negatively cached for resolveNegativeTTL. This avoids hitting the Twitch
-	// API for every source on every sync.
+	// results are cached for the process lifetime. resolveNeg holds, per login whose last
+	// resolve failed, the time before which it is not tried again (see resolveBroadcasterID).
+	// This avoids hitting the Twitch API for every source on every sync.
 	resolveMu    sync.Mutex
 	resolveCache map[string]string
 	resolveNeg   map[string]time.Time
@@ -154,21 +156,29 @@ func (m *Manager) SetChatReconcileInterval(d time.Duration) {
 	}
 }
 
-// resolveNegativeTTL bounds how long an unresolvable login (deleted/invalid account) stays
-// negatively cached before being retried.
+// resolveNegativeTTL bounds how long a login Twitch does not know (deleted or renamed account)
+// stays negatively cached before being retried.
 const resolveNegativeTTL = time.Hour
+
+// resolveTransientTTL is how long a resolve is held back after a failure that says nothing about
+// the login: a rejected app token, a 429, a 5xx, a network error. On 2026-11-03 Twitch rejected
+// the app token for hours and the hour-long cache pinned every channel added in that window for
+// an hour after each attempt. It is not zero because the caller sets no floor of its own: the
+// resolve runs once per source row, and a sync fires on every demand change as well as on the
+// tick. A minute caps an outage at one Helix call per channel per minute.
+const resolveTransientTTL = time.Minute
 
 // resolveBroadcasterID resolves a Twitch login to its (immutable) broadcaster user ID,
 // caching results so the listener does not call the Twitch API for every channel on every
-// sync. Failures are negatively cached for resolveNegativeTTL so deleted accounts are not
-// re-resolved each cycle.
+// sync. A failure is negatively cached: resolveNegativeTTL when Twitch does not know the login,
+// resolveTransientTTL for anything else.
 func (m *Manager) resolveBroadcasterID(ctx context.Context, login string) (string, error) {
 	m.resolveMu.Lock()
 	if id, ok := m.resolveCache[login]; ok {
 		m.resolveMu.Unlock()
 		return id, nil
 	}
-	if failedAt, ok := m.resolveNeg[login]; ok && time.Since(failedAt) < resolveNegativeTTL {
+	if retryAt, ok := m.resolveNeg[login]; ok && time.Now().Before(retryAt) {
 		m.resolveMu.Unlock()
 		return "", fmt.Errorf("login %q unresolved (negative-cached)", login)
 	}
@@ -178,7 +188,16 @@ func (m *Manager) resolveBroadcasterID(ctx context.Context, login string) (strin
 
 	m.resolveMu.Lock()
 	if err != nil {
-		m.resolveNeg[login] = time.Now()
+		retryIn := resolveTransientTTL
+		if errors.Is(err, ErrUserNotFound) {
+			retryIn = resolveNegativeTTL
+		}
+		m.resolveNeg[login] = time.Now().Add(retryIn)
+		m.logger.Warn("Could not resolve Twitch login to a broadcaster id; channel gets no subscriptions until a retry succeeds",
+			zap.String("channel", login),
+			zap.Duration("retry_in", retryIn),
+			zap.Error(err),
+		)
 	} else {
 		m.resolveCache[login] = id
 		delete(m.resolveNeg, login)
