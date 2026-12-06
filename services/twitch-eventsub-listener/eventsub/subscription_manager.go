@@ -841,16 +841,14 @@ func (sm *SubscriptionManager) GetActiveSubscriptions() []string {
 }
 
 // statusIsLoginVerdict reports whether a non-200 answer to a user lookup is Helix rejecting the
-// request for that login. The 4xx codes left out are about us or about load (401 app token, 408
-// timeout, 429 rate limit): like a 5xx they hold for every login, and the channel manager pauses
-// all resolves on them. Counting a rejection of one login among those would let a single bad
-// source re-arm that pause every window and starve every login sorted after it.
+// request for that login. Get Users documents 400 for malformed input and nothing per login
+// beyond that and a 404. Every other status (401, 403, 408, 429, 5xx) is about our app or about
+// load and holds for every login, so the channel manager pauses all resolves on it; counted as a
+// verdict, a global 403 would pin every channel for an hour. A rejection of one login must not be
+// among those, or a single bad source would re-arm the pause every window and starve every login
+// sorted after it.
 func statusIsLoginVerdict(status int) bool {
-	switch status {
-	case http.StatusUnauthorized, http.StatusRequestTimeout, http.StatusTooManyRequests:
-		return false
-	}
-	return status >= 400 && status < 500
+	return status == http.StatusBadRequest || status == http.StatusNotFound
 }
 
 // GetUserIDByLogin resolves a Twitch username (login) to a user ID. The error wraps

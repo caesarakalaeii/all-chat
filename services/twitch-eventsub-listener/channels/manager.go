@@ -176,6 +176,8 @@ const resolveTransientTTL = time.Minute
 // sync. A verdict on the login (ErrUserNotFound) is negatively cached for that login for
 // resolveNegativeTTL. Any other failure pauses resolves for every login for resolveTransientTTL;
 // the first resolve after the pause is the probe that either re-arms it or lets the rest through.
+// Resolves have one caller, SyncChannels on Start's goroutine (TriggerSync and demand updates only
+// signal it), so two probes never race and the probe needs no single-flight.
 func (m *Manager) resolveBroadcasterID(ctx context.Context, login string) (string, error) {
 	m.resolveMu.Lock()
 	if id, ok := m.resolveCache[login]; ok {
@@ -193,6 +195,10 @@ func (m *Manager) resolveBroadcasterID(ctx context.Context, login string) (strin
 	m.resolveMu.Unlock()
 
 	id, err := m.resolver.GetUserIDByLogin(ctx, login)
+	if err != nil && ctx.Err() != nil {
+		// Cut off by shutdown: this says nothing about Twitch or the login.
+		return "", err
+	}
 
 	m.resolveMu.Lock()
 	switch {
@@ -200,12 +206,8 @@ func (m *Manager) resolveBroadcasterID(ctx context.Context, login string) (strin
 		m.resolveCache[login] = id
 		delete(m.resolveNeg, login)
 	case errors.Is(err, ErrUserNotFound):
+		// Deleted and renamed accounts are routine; SyncChannels logs the skip at debug.
 		m.resolveNeg[login] = time.Now()
-		m.logger.Warn("Twitch does not resolve this login; channel gets no subscriptions",
-			zap.String("channel", login),
-			zap.Duration("retry_in", resolveNegativeTTL),
-			zap.Error(err),
-		)
 	default:
 		m.resolvePausedUntil = time.Now().Add(resolveTransientTTL)
 		m.logger.Warn("Twitch login resolve failed for a reason that is not about the login; resolves paused for every channel",
