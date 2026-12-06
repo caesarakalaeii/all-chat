@@ -110,7 +110,8 @@ shape published to `overlay:*`:
   `zero_width`), `attachments[]` (`type`, `url`, `content_type`, `width`,
   `height`, `thumb_url`, `spoiler`, `filename`)
 - `event` (nil for chat): `type`, `tier`, `value` (`amount`, `currency`,
-  `display_text`), `duration`, `aggregation_id`, `is_update`
+  `display_text`), `duration`, `aggregation_id`, `is_update`, `metadata` (the
+  listener's `event_data`)
 
 Platform-specific fields become `tags` on the raw message and metadata on the
 unified message. Normalizers live per platform in
@@ -124,6 +125,19 @@ stale grace with background refresh. Misses go to the emote-service HTTP API
 (`GET /emotes/channel/:channel`, `GET /emotes/:provider/:channel` in
 `services/emote-service/handlers/emote.go`), which aggregates 7TV, BTTV and FFZ
 and caches per channel for 1h.
+
+## Blocked-keyword mask
+
+An overlay with `filter_settings.keyword_action = mask` gets every match of its
+`filter_settings.banned_words` replaced by one `*` per character before the
+message is published (`maskBlockedKeywords` in
+`services/message-processor/cmd/main.go`), so every reader of `overlay:{id}`
+receives the censored text. It covers `message.text`, the Twitch redemption
+text repeated in `event.metadata.user_input`, and overlay-editor test messages.
+Usernames, badges and streamer-written text stay as they are. The default,
+`hide`, changes nothing here: the overlay page drops the message client-side.
+The alert-processor does not apply it. Details:
+`services/message-processor/README.md`.
 
 ## Failure handling
 
