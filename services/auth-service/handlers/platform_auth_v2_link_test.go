@@ -19,10 +19,12 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +39,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 	"golang.org/x/oauth2"
 )
 
@@ -553,7 +556,11 @@ func loginRefusedOnTakenUsername(t *testing.T, existing *models.User, visitor *f
 
 	var dup *ErrDuplicateAccount
 	if !errors.As(err, &dup) {
-		t.Fatalf("login with a taken username returned (%v, %v), want ErrDuplicateAccount", got, err)
+		signedInAs := "no account"
+		if got != nil {
+			signedInAs = "account " + got.ID + " (" + got.AuthProvider + " login " + got.Username + ")"
+		}
+		t.Fatalf("login with a taken username signed in as %s, error %v; want ErrDuplicateAccount", signedInAs, err)
 	}
 	if got != nil {
 		t.Errorf("refused login returned account %s, which the callback would sign in", got.ID)
@@ -602,6 +609,88 @@ func TestKickLoginWithUsernameOwnedByTwitchAccount_ReturnsDuplicateAccount(t *te
 		&fakePlatformUser{id: "k-9", username: "Streamer", platform: oauth.PlatformKick})
 }
 
+// A Facebook login's username is its numeric Meta user id. A Twitch account whose handle is
+// the same digits is someone else's account and must not answer that login.
+func TestFacebookLoginWithIDEqualToTwitchUsername_ReturnsDuplicateAccount(t *testing.T) {
+	twitchID := "tw-55"
+	loginRefusedOnTakenUsername(t,
+		&models.User{
+			TwitchID:       &twitchID,
+			AuthProvider:   "twitch",
+			Username:       "123456789",
+			DisplayName:    "123456789",
+			AccessToken:    "twitch-access-token",
+			RefreshToken:   "twitch-refresh-token",
+			TokenExpiresAt: time.Now().Add(time.Hour),
+		},
+		&fakePlatformUser{id: "123456789", username: "123456789", platform: oauth.PlatformFacebook})
+}
+
+// The account a Facebook login created is found again by the next Facebook login, and by an
+// Instagram login of the same person: both use one Meta app (ADR-0062), so both report the
+// same app-scoped user id.
+func TestReturningMetaLoginFindsItsAccount(t *testing.T) {
+	pool, cleanup := setupLinkTestDB(t)
+	defer cleanup()
+
+	h, repo := newLinkTestHandler(t, pool)
+	ctx := context.Background()
+
+	account := &models.User{
+		AuthProvider:   "facebook",
+		Username:       "987654321",
+		DisplayName:    "Meta Streamer",
+		AccessToken:    "facebook-user-token",
+		TokenExpiresAt: time.Now().Add(time.Hour),
+	}
+	if err := repo.Create(ctx, account); err != nil {
+		t.Fatalf("failed to create the Facebook account: %v", err)
+	}
+
+	for _, platform := range []oauth.Platform{oauth.PlatformFacebook, oauth.PlatformInstagram} {
+		got, err := h.getOrCreateUser(ctx, platform,
+			&fakePlatformUser{id: "987654321", username: "987654321", platform: platform},
+			tokenWithScopes("meta-login-token", nil), nil)
+		if err != nil {
+			t.Fatalf("%s login of a returning Meta user failed: %v", platform, err)
+		}
+		if got.ID != account.ID {
+			t.Errorf("%s login landed on account %s, want the Facebook account %s", platform, got.ID, account.ID)
+		}
+	}
+}
+
+const loginTestCSRF = "csrf-login-1"
+
+// runLoginCallback stores a login state for platform, plus a PKCE verifier when the platform
+// uses one, and runs the OAuth callback through h as the provider's redirect would.
+func runLoginCallback(t *testing.T, h *PlatformAuthHandlerV2, platform oauth.Platform, pkce bool) *httptest.ResponseRecorder {
+	t.Helper()
+	ctx := context.Background()
+	stateStr, err := oauth.NewLoginState(loginTestCSRF).Encode()
+	if err != nil {
+		t.Fatalf("failed to encode login state: %v", err)
+	}
+	keys := []string{"oauth_state:" + string(platform) + ":" + loginTestCSRF}
+	if pkce {
+		keys = append(keys, "oauth_verifier:"+string(platform)+":"+loginTestCSRF)
+	}
+	for _, key := range keys {
+		if err := h.redis.Set(ctx, key, stateStr, time.Minute).Err(); err != nil {
+			t.Fatalf("failed to seed %s: %v", key, err)
+		}
+	}
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	q := url.Values{"code": {"code-1"}, "state": {stateStr}}
+	c.Request = httptest.NewRequest(http.MethodGet,
+		"/api/v1/auth/"+string(platform)+"/callback?"+q.Encode(), nil)
+	h.HandleCallback(platform)(c)
+	return w
+}
+
 // The same collision through the whole Kick login callback, to pin what leaves the server:
 // a redirect to the frontend callback page that carries the refusal and nothing else. No
 // session cookie, no one-time code to exchange for a JWT, no write to either account table.
@@ -624,18 +713,8 @@ func TestHandleCallback_LoginWithTakenUsername_IssuesNoSession(t *testing.T) {
 	}
 	before := usersSnapshot(t, pool)
 
-	const csrf = "csrf-login-1"
 	mr := miniredis.RunT(t)
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	stateStr, err := oauth.NewLoginState(csrf).Encode()
-	if err != nil {
-		t.Fatalf("failed to encode login state: %v", err)
-	}
-	for _, key := range []string{"oauth_state:kick:" + csrf, "oauth_verifier:kick:" + csrf} {
-		if err := rdb.Set(ctx, key, stateStr, time.Minute).Err(); err != nil {
-			t.Fatalf("failed to seed %s: %v", key, err)
-		}
-	}
+	logCore, logs := observer.New(zap.InfoLevel)
 
 	// The stub's Kick users endpoint reports the visitor as "Scuffed_Onigiri".
 	stub := newAddSourceStub(t)
@@ -644,20 +723,14 @@ func TestHandleCallback_LoginWithTakenUsername_IssuesNoSession(t *testing.T) {
 	h := &PlatformAuthHandlerV2{
 		providers:    map[oauth.Platform]oauth.OAuthProvider{oauth.PlatformKick: provider},
 		userRepo:     repo,
-		redis:        rdb,
+		redis:        redis.NewClient(&redis.Options{Addr: mr.Addr()}),
 		userKeyChain: testUserKeyChain("test-secret"),
 		jwtExpiry:    time.Hour,
-		logger:       zap.NewNop(),
+		logger:       zap.New(logCore),
 		frontendURL:  "http://localhost:3000",
 	}
 
-	gin.SetMode(gin.TestMode)
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	q := url.Values{"code": {"code-1"}, "state": {stateStr}}
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/auth/kick/callback?"+q.Encode(), nil)
-
-	h.HandleCallback(oauth.PlatformKick)(c)
+	w := runLoginCallback(t, h, oauth.PlatformKick, true)
 
 	if w.Code != http.StatusFound {
 		t.Fatalf("callback answered %d %s, want a 302 to the frontend callback page", w.Code, w.Body.String())
@@ -681,7 +754,7 @@ func TestHandleCallback_LoginWithTakenUsername_IssuesNoSession(t *testing.T) {
 
 	// State and PKCE verifier are consumed; the replay tombstone is the only key the
 	// callback may leave behind. A streamer_auth_code:* key here would be a session.
-	if keys, want := mr.Keys(), []string{"oauth_state:kick:used:" + csrf}; !reflect.DeepEqual(keys, want) {
+	if keys, want := mr.Keys(), []string{"oauth_state:kick:used:" + loginTestCSRF}; !reflect.DeepEqual(keys, want) {
 		t.Errorf("redis holds %v after a refused login, want only %v", keys, want)
 	}
 
@@ -694,6 +767,107 @@ func TestHandleCallback_LoginWithTakenUsername_IssuesNoSession(t *testing.T) {
 	}
 	if linkedKickTokens != 0 {
 		t.Errorf("refused login stored %d Kick credential row(s)", linkedKickTokens)
+	}
+
+	// The handle is the visitor's own, not the name of an account that was found, so the
+	// log must not file it under existing_username as the duplicate-account refusal does.
+	if n := logs.FilterFieldKey("existing_username").Len(); n != 0 {
+		t.Errorf("refusal logged the visitor's handle as existing_username (%d entries)", n)
+	}
+	if n := logs.FilterField(zap.String("handle", "Scuffed_Onigiri")).Len(); n != 1 {
+		t.Errorf("refusal logged the visitor's handle under handle %d times, want once", n)
+	}
+}
+
+// A Facebook login whose Meta user id equals a Twitch account's username, through the whole
+// callback: it must not be signed in to that account, and nothing of the Facebook login may
+// land on it (no auth code, no cookie, no users write, no Page token stored for it).
+func TestHandleCallback_FacebookLoginWithIDEqualToTwitchUsername_IssuesNoSession(t *testing.T) {
+	pool := setupAddSourceDB(t)
+	repo := repository.NewUserRepository(pool, nil)
+	ctx := context.Background()
+
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE facebook_oauth_tokens (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			page_id VARCHAR(255) NOT NULL,
+			page_name VARCHAR(255),
+			access_token TEXT NOT NULL,
+			granted_scopes TEXT[] NOT NULL DEFAULT '{}',
+			encryption_version INT NOT NULL DEFAULT 1,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			UNIQUE(user_id, page_id)
+		)`); err != nil {
+		t.Fatalf("failed to create facebook_oauth_tokens: %v", err)
+	}
+
+	twitchID := "tw-55"
+	if err := repo.Create(ctx, &models.User{
+		TwitchID:       &twitchID,
+		AuthProvider:   "twitch",
+		Username:       "123456789",
+		DisplayName:    "123456789",
+		AccessToken:    "twitch-access-token",
+		RefreshToken:   "twitch-refresh-token",
+		TokenExpiresAt: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("failed to create the Twitch account: %v", err)
+	}
+	before := usersSnapshot(t, pool)
+
+	graph := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/oauth/access_token"):
+			_, _ = w.Write([]byte(`{"access_token":"fb-user-token","token_type":"bearer","expires_in":5184000}`))
+		case strings.HasSuffix(r.URL.Path, "/me/accounts"):
+			_, _ = w.Write([]byte(`{"data":[{"id":"page-1","name":"Visitor Page","access_token":"fb-page-token","tasks":["MANAGE"]}]}`))
+		case strings.HasSuffix(r.URL.Path, "/me"):
+			_, _ = w.Write([]byte(`{"id":"123456789","name":"Meta Visitor"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(graph.Close)
+
+	mr := miniredis.RunT(t)
+	provider := oauth.NewFacebookOAuth("app", "secret", "http://localhost:3000/api/v1/auth/facebook/callback").
+		WithHTTPClient(&http.Client{Transport: stubTransport{base: graph.URL}})
+	h := &PlatformAuthHandlerV2{
+		providers:    map[oauth.Platform]oauth.OAuthProvider{oauth.PlatformFacebook: provider},
+		userRepo:     repo,
+		redis:        redis.NewClient(&redis.Options{Addr: mr.Addr()}),
+		userKeyChain: testUserKeyChain("test-secret"),
+		jwtExpiry:    time.Hour,
+		logger:       zap.NewNop(),
+		frontendURL:  "http://localhost:3000",
+	}
+
+	w := runLoginCallback(t, h, oauth.PlatformFacebook, false)
+
+	answer := fmt.Sprintf("%d %s %s", w.Code, w.Header().Get("Location"), w.Body.String())
+	if location, err := url.Parse(w.Header().Get("Location")); err != nil || location.Query().Has("code") {
+		t.Errorf("Facebook login was handed an auth code: %s", answer)
+	}
+	for _, key := range mr.Keys() {
+		if strings.HasPrefix(key, "streamer_auth_code:") {
+			t.Errorf("a session code was stored (%s): %s", key, answer)
+		}
+	}
+	if cookies := w.Header().Values("Set-Cookie"); len(cookies) != 0 {
+		t.Errorf("refused login set cookies: %v", cookies)
+	}
+	if after := usersSnapshot(t, pool); after != before {
+		t.Errorf("Facebook login wrote to users:\nbefore: %s\nafter:  %s", before, after)
+	}
+	var pageTokens int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM facebook_oauth_tokens`).Scan(&pageTokens); err != nil {
+		t.Fatalf("failed to count facebook_oauth_tokens: %v", err)
+	}
+	if pageTokens != 0 {
+		t.Errorf("Facebook login stored %d Page token row(s) on another account", pageTokens)
 	}
 }
 
