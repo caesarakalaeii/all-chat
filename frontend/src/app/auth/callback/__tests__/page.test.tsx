@@ -22,6 +22,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import AuthCallbackPage from '@/app/auth/callback/page'
+import { trackEvent } from '@/lib/analytics'
 
 const nav = vi.hoisted(() => ({ params: new URLSearchParams(), push: vi.fn() }))
 
@@ -53,6 +54,23 @@ describe('streamer auth callback errors', () => {
     expect(alert).toHaveTextContent('hedisaurus')
     expect(alert).toHaveTextContent('Kick')
     expect(alert).not.toHaveTextContent('No authentication code received')
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
+  // auth-service refuses a first login whose handle is the username of an account that never
+  // linked that platform (#1162). The two may belong to different people, so the copy must
+  // not claim the channel is already connected, which the duplicate-account copy does.
+  it('explains a taken username without claiming the channel is already connected', async () => {
+    nav.params = new URLSearchParams(
+      'error=username_taken&existing_username=nikocarlov&platform=twitch'
+    )
+    render(<AuthCallbackPage />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('An All-Chat account already uses the username "nikocarlov"')
+    expect(alert).toHaveTextContent('connect Twitch')
+    expect(alert).not.toHaveTextContent('already connected')
+    expect(trackEvent).toHaveBeenCalledWith('signin_failed', { reason: 'username_taken' })
     expect(globalThis.fetch).not.toHaveBeenCalled()
   })
 
