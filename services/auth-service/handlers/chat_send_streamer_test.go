@@ -57,8 +57,8 @@ func TestStreamerSendHTTPResponse(t *testing.T) {
 	if status, _ := streamerSendHTTPResponse("twitch", fmt.Errorf("the streamer is not currently live")); status != http.StatusUnprocessableEntity {
 		t.Errorf("offline fallback status = %d, want 422", status)
 	}
-	// Untyped generic failure ⇒ 502.
-	if status, _ := streamerSendHTTPResponse("twitch", errors.New("kaboom")); status != http.StatusBadGateway {
-		t.Errorf("generic fallback status = %d, want 502", status)
+	// Untyped generic failure ⇒ 503.
+	if status, _ := streamerSendHTTPResponse("twitch", errors.New("kaboom")); status != http.StatusServiceUnavailable {
+		t.Errorf("generic fallback status = %d, want 503", status)
 	}
 }
