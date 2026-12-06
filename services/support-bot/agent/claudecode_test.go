@@ -28,6 +28,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/caesar/all-chat/services/support-bot/access"
 	"github.com/caesar/all-chat/services/support-bot/llm"
@@ -316,6 +317,43 @@ func TestCCSessionToolLog_ClipsALongResult(t *testing.T) {
 	sess.recordToolCall("echo", "{}", strings.Repeat("a", maxToolLogResult+500))
 	if got := len(sess.toolLogText()); got > maxToolLogResult+300 {
 		t.Errorf("a single entry is %d bytes, want the result clipped to about %d", got, maxToolLogResult)
+	}
+}
+
+func TestCCSessionToolLog_OneHugeCallStaysWithinTheCap(t *testing.T) {
+	huge := strings.Repeat("a", 100<<10)
+	for field, call := range map[string][3]string{
+		"arguments":  {"echo", huge, "ok"},
+		"name":       {huge, "{}", "ok"},
+		"everything": {huge, huge, huge},
+	} {
+		t.Run(field, func(t *testing.T) {
+			sess := &ccSession{}
+			sess.recordToolCall(call[0], call[1], call[2])
+			if got := len(sess.toolLogText()); got > maxToolLog {
+				t.Errorf("tool log is %d bytes, want at most %d", got, maxToolLog)
+			}
+		})
+	}
+}
+
+func TestCCSessionToolLog_ManySmallCallsStayWithinTheCap(t *testing.T) {
+	sess := &ccSession{}
+	for i := 0; i < maxToolLog; i++ {
+		sess.recordToolCall("t", "{}", "")
+	}
+	if got := len(sess.toolLogText()); got > maxToolLog {
+		t.Errorf("tool log is %d bytes, want at most %d", got, maxToolLog)
+	}
+}
+
+func TestClipTo_NeverSplitsARune(t *testing.T) {
+	got := clipTo(strings.Repeat("é", 10), 5)
+	if !utf8.ValidString(got) {
+		t.Errorf("clipTo returned invalid UTF-8: %q", got)
+	}
+	if !strings.HasPrefix(got, "éé\n") {
+		t.Errorf("clipTo = %q, want the two whole runes that fit, then the marker", got)
 	}
 }
 

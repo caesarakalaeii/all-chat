@@ -2,7 +2,7 @@
 
 **Date**: 2026-11-15
 **Status**: Accepted
-**Revised**: 2026-11-15
+**Revised**: 2026-12-06
 **Deciders**: caesarakalaeii
 
 ## Context
@@ -53,6 +53,11 @@ the token. The bot serves its registry on a 127.0.0.1 MCP endpoint (minimal Stre
 HTTP: `initialize`, `tools/list`, `tools/call`, `ping`); each run registers a random
 bearer token bound to the requester's `tool.ToolCtx`, so `tools/call` goes through the
 same per-mode gate, redaction, repeat guard and effect collection as the in-process loop.
+When a run stops at `--max-turns` with no text, the bot runs the CLI once more with
+`--max-turns 1` and no MCP config, so no tools, to write the answer from a log of that
+run's tool calls; the result stays marked partial, and a failed write-up leaves the run
+as it was instead of failing it. The log keeps each call's name, arguments and result,
+each cut to 2 KB, and 24 KB in total with the oldest calls dropped first.
 A rate limit maps to `llm.KindBusy` and parks the request; resumption reruns the CLI from
 the question. The pinned, checksum-verified binary puts support-bot on `distroless/cc`
 (ADR-0092).
