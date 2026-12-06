@@ -137,8 +137,8 @@ func (s *ccSession) toolLogText() string {
 	return strings.TrimSpace(b.String())
 }
 
-// clipTo cuts s to at most n bytes, marking that it was cut. A rune split by the cut
-// is dropped: the text goes into a prompt, which must stay valid UTF-8.
+// clipTo cuts s to at most n bytes, marking that it was cut. Invalid bytes in the kept
+// prefix are dropped, so the cut never leaves half a rune in the prompt.
 func clipTo(s string, n int) string {
 	if len(s) <= n {
 		return s
