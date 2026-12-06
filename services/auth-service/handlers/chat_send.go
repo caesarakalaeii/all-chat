@@ -87,7 +87,7 @@ func (h *ChatSendHandler) WithYouTubeTokenSource(ts YouTubeTokenSource) *ChatSen
 type sendErrKind string
 
 const (
-	sendErrUpstream     sendErrKind = "send_failed"     // platform 4xx → 422; platform 5xx / network → 503
+	sendErrUpstream     sendErrKind = "send_failed"     // platform 4xx → 422; platform 408/429/5xx / network → 503
 	sendErrMissingScope sendErrKind = "missing_scope"   // platform 403 → 403, prompt opt-in
 	sendErrReauth       sendErrKind = "reauth_required" // platform 401 → 401, prompt re-login
 	sendErrOffline      sendErrKind = "stream_offline"  // not live → 422
@@ -99,10 +99,21 @@ const (
 // passed on to a client.
 const maxSendErrorDetail = 200
 
+// platformText turns text a platform put in a response into what may be passed on to a
+// client: one line of at most maxSendErrorDetail runes. Everything copied from a platform
+// response into one of ours goes through here.
+func platformText(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > maxSendErrorDetail {
+		s = string(r[:maxSendErrorDetail])
+	}
+	return s
+}
+
 // streamerSendError carries a classified streamer-send failure. detail is the
 // platform's own human-readable explanation, when it gave one. rejected marks a
-// platform 4xx other than 401/403: the platform refused this message, so a retry
-// cannot help.
+// platform 4xx that sending the same message again would not get past: any 4xx but
+// 401/403, which have their own kinds, and 408/429, where trying again is the fix.
 type streamerSendError struct {
 	kind     sendErrKind
 	msg      string
@@ -123,30 +134,27 @@ func (e *streamerSendError) Error() string { return e.msg }
 
 // classifyPlatformStatus maps a platform HTTP error response to a typed send error:
 // 401 ⇒ re-auth (token expired/invalid), 403 ⇒ missing scope (prompt the opt-in),
-// anything else ⇒ an upstream failure, marked rejected when the platform answered 4xx.
-// Previously every platform error surfaced as a raw 502, so the monitor could not tell
-// "needs re-consent" from "platform hiccup".
+// anything else ⇒ an upstream failure, marked rejected for a 4xx a retry would not get
+// past (see streamerSendError). Previously every platform error surfaced as a raw 502,
+// so the monitor could not tell "needs re-consent" from "platform hiccup".
 //
-// detail is only ever the platform's JSON "message" field, as one line of at most
-// maxSendErrorDetail runes: the raw body stays in msg for the log and never reaches a
-// client.
+// detail is only ever the platform's JSON "message" field: the raw body stays in msg
+// for the log and never reaches a client.
 func classifyPlatformStatus(platform string, status int, body string) *streamerSendError {
 	var parsed struct {
 		Message string `json:"message"`
 	}
 	_ = json.Unmarshal([]byte(body), &parsed)
-	detail := strings.Join(strings.Fields(parsed.Message), " ")
-	if r := []rune(detail); len(r) > maxSendErrorDetail {
-		detail = string(r[:maxSendErrorDetail])
-	}
+	detail := platformText(parsed.Message)
 	switch status {
 	case http.StatusUnauthorized:
 		return &streamerSendError{kind: sendErrReauth, msg: fmt.Sprintf("%s auth rejected (401): %s", platform, body), detail: detail}
 	case http.StatusForbidden:
 		return &streamerSendError{kind: sendErrMissingScope, msg: fmt.Sprintf("%s missing send scope (403): %s", platform, body), detail: detail}
 	default:
+		retryable := status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
 		return &streamerSendError{kind: sendErrUpstream, msg: fmt.Sprintf("%s API error: status=%d body=%s", platform, status, body), detail: detail,
-			rejected: status >= 400 && status < 500}
+			rejected: status >= 400 && status < 500 && !retryable}
 	}
 }
 
@@ -172,7 +180,7 @@ func twitchSendError(resp *http.Response) error {
 	}
 	reason, detail := "no reason given", ""
 	if d := out.Data[0].DropReason; d != nil {
-		reason, detail = d.Code+": "+d.Message, d.Message
+		reason, detail = platformText(d.Code+": "+d.Message), platformText(d.Message)
 	}
 	return &streamerSendError{kind: sendErrDropped, msg: "twitch dropped the message (" + reason + ")", detail: detail}
 }
@@ -194,23 +202,24 @@ func streamerSendHTTPResponse(platform string, err error) (int, gin.H) {
 			return http.StatusUnprocessableEntity, gin.H{"error": string(sendErrQuota), "platform": platform, "details": "YouTube send quota is exhausted. Please try again later."}
 		case sendErrDropped:
 			return http.StatusUnprocessableEntity, gin.H{"error": string(sendErrDropped), "platform": platform, "details": se.msg}
-		case sendErrUpstream:
-			if se.rejected {
-				// Never empty: the monitor reads a 422 without details as "stream offline".
-				details := "The platform rejected the message."
-				if se.detail != "" {
-					details = "The platform rejected the message: " + se.detail
-				}
-				return http.StatusUnprocessableEntity, gin.H{"error": string(sendErrUpstream), "platform": platform, "details": details}
-			}
 		}
 	}
+	// The phrase rules come first: a platform 4xx whose body says the stream is not
+	// live keeps that specific answer, and only what they do not recognise falls to
+	// the generic rejection.
 	status, desc := classifySendError(err.Error())
 	code := string(sendErrUpstream)
-	if status == http.StatusUnauthorized {
+	switch {
+	case status == http.StatusUnauthorized:
 		code = string(sendErrReauth)
-	} else if status == http.StatusUnprocessableEntity {
+	case status == http.StatusUnprocessableEntity:
 		code = "unavailable"
+	case se != nil && se.rejected:
+		// Never empty: the monitor reads a 422 without details as "stream offline".
+		status, desc = http.StatusUnprocessableEntity, "The platform rejected the message."
+		if se.detail != "" {
+			desc = "The platform rejected the message: " + se.detail
+		}
 	}
 	return status, gin.H{"error": code, "platform": platform, "details": desc}
 }
