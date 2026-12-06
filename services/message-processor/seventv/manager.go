@@ -47,6 +47,29 @@ type UserResponse struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"emote_set"`
+	// User lists every emote set the 7TV user owns, flags included.
+	User struct {
+		EmoteSets []struct {
+			ID    string `json:"id"`
+			Flags int    `json:"flags"`
+		} `json:"emote_sets"`
+	} `json:"user"`
+}
+
+// personalEmoteSetFlag marks a user's personal emote set: the one 7TV shows on
+// that user's messages in every channel (a 7TV subscriber perk).
+const personalEmoteSetFlag = 4
+
+// PersonalEmoteSetID returns the user's personal emote set, or "" when they have
+// none. Not ActiveEmoteSetID: that is the set active in the user's own channel,
+// which 7TV never shows on their messages anywhere else.
+func (u *UserResponse) PersonalEmoteSetID() string {
+	for _, set := range u.User.EmoteSets {
+		if set.Flags&personalEmoteSetFlag != 0 {
+			return set.ID
+		}
+	}
+	return ""
 }
 
 // ActiveEmoteSetID returns the user's active emote-set ID, preferring the
@@ -204,9 +227,9 @@ func (m *Manager) TrackUser(ctx context.Context, platform, userID string) error 
 			return nil
 		}
 
-		emoteSetID = user.ActiveEmoteSetID()
+		emoteSetID = user.PersonalEmoteSetID()
 		if emoteSetID == "" {
-			m.logger.Debug("User has no emote set on 7TV",
+			m.logger.Debug("User has no personal emote set on 7TV",
 				zap.String("user_id", userID),
 			)
 			return nil

@@ -63,3 +63,47 @@ func TestUserResponse_ActiveEmoteSetID(t *testing.T) {
 		})
 	}
 }
+
+// A chatter's personal set is the one with the PERSONAL flag (4) in user.emote_sets,
+// not emote_set_id: that is the set active in the chatter's own channel, which
+// 7TV never shows on their messages elsewhere.
+func TestUserResponse_PersonalEmoteSetID(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "personal set picked over the channel's active set",
+			body: `{"emote_set_id": "channel-set", "user": {"emote_sets": [{"id": "channel-set", "flags": 0}, {"id": "personal-set", "flags": 4}]}}`,
+			want: "personal-set",
+		},
+		{
+			name: "PERSONAL flag combined with others",
+			body: `{"user": {"emote_sets": [{"id": "personal-set", "flags": 6}]}}`,
+			want: "personal-set",
+		},
+		{
+			name: "no personal set",
+			body: `{"emote_set_id": "channel-set", "user": {"emote_sets": [{"id": "channel-set", "flags": 0}]}}`,
+			want: "",
+		},
+		{
+			name: "no user object",
+			body: `{"emote_set_id": "channel-set"}`,
+			want: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var user UserResponse
+			if err := json.Unmarshal([]byte(tt.body), &user); err != nil {
+				t.Fatalf("failed to unmarshal: %v", err)
+			}
+			if got := user.PersonalEmoteSetID(); got != tt.want {
+				t.Errorf("PersonalEmoteSetID() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

@@ -318,6 +318,11 @@ func TestTwitchOnlyChannelCachesAfterFirstMessage(t *testing.T) {
 	if len(second.Message.Emotes) != 1 {
 		t.Fatalf("second message must still enrich, got %#v", second.Message.Emotes)
 	}
+	// chatter-two's own set is looked up in the background (the channel set
+	// served their first message); let it land before their next message.
+	if !waitFor(func() bool { _, ok := store.perUserKeys()["chatter-two"]; return ok }) {
+		t.Fatal("chatter-two's per-user entry was never written")
+	}
 
 	third := message("chatter-two")
 	if err := e.Enrich(context.Background(), third); err != nil {
