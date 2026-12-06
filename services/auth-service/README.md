@@ -218,9 +218,20 @@ Add-source and the advanced-controls re-consent (`GET /api/v1/auth/kick/moderati
 
 For an account whose login is **not** Kick, the Kick credential lives in `kick_oauth_tokens`, never on the `users` row (which holds the login platform's token). The streamer send endpoint (`POST /api/v1/auth/chat/send`) uses that linked credential, the newest row carrying `chat:write`, and refreshes it in place when it is within 5 minutes of expiry.
 
-Every `type=user` send to Kick (streamer, viewer, custom bot) carries `broadcaster_user_id` as a JSON **number**: Kick types it as an integer and answers a string with 400 "Invalid request". The id is stored as text and parsed in `kickUserChatBody`; an id that is not numeric is refused as `reauth_required` without calling Kick.
+Every `type=user` send to Kick (streamer, viewer, custom bot) carries `broadcaster_user_id` as a JSON **number**: Kick types it as an integer and answers a string with 400 "Invalid request". The id is stored as text and parsed in `kickUserChatBody`, which takes unsigned decimal digits only. An id it cannot parse is never sent to Kick. The streamer and bot sends then fail as `reauth_required`, because reconnecting Kick stores the numeric id again. The viewer send answers 422 "The streamer has not configured this platform in All-Chat." instead, because a viewer cannot repair the streamer's id.
 
-A failed single-platform send answers JSON `{ "error", "platform" }`, plus `details` where there is something to say; `streamerSendHTTPResponse` in `handlers/chat_send.go` holds the full mapping. It never answers 502 or 504, because Cloudflare replaces the body of an origin 502/504 with its own HTML page and the monitor then has nothing to show. A platform 401 is `reauth_required` (401) and a platform 403 is `missing_scope` (403). Any other platform 4xx is `send_failed` with 422, and `details` carries the platform's own message as one line of at most 200 characters. A platform 5xx or a network failure is `send_failed` with 503. A send to `platform: "all"` reports failures per platform as `error_kind` in a 200 response (ADR-0024). The viewer send (`POST /api/v1/auth/viewer/chat/send`) classifies by error text only (`classifySendError`) and answers 503 for everything it cannot classify, a platform 4xx included.
+A failed single-platform send answers JSON `{ "error", "platform" }`, plus `details` where there is something to say; `streamerSendHTTPResponse` in `handlers/chat_send.go` holds the full mapping. auth-service itself never answers a send with 502 or 504, because Cloudflare replaces the body of an origin 502/504 with its own HTML page and the monitor then has nothing to show. That can still happen one hop earlier: api-gateway answers 502 when it cannot reach auth-service, and that body is replaced the same way.
+
+- Platform 401 is `reauth_required` (401), platform 403 is `missing_scope` (403).
+- A failure the phrase rules in `classifySendError` recognise (not live, platform not configured) keeps their answer, 422 `unavailable`, even when it arrived as a platform 4xx.
+- Any other platform 4xx except 408 and 429 is `send_failed` with 422: the platform refused this message. `details` carries the platform's own message.
+- Platform 408, 429 or 5xx, or a network failure, is `send_failed` with 503 and a "try again" text, since trying again is what helps.
+
+Text a platform put in a response (the `message` of an error body, Twitch's `drop_reason`) is only ever passed on as one line of at most 200 characters (`platformText`): in `details` here and in `detail` on the bot-send results.
+
+A send to `platform: "all"` reports failures per platform as `error_kind` in a 200 response (ADR-0024).
+
+The viewer send (`POST /api/v1/auth/viewer/chat/send`) classifies by error text only (`classifySendError`) and answers 503, not 422, for everything it cannot classify, a platform 4xx included. Its Kick and YouTube senders return untyped errors, so the platform's status is not known where the response is built, and the browser extension renders any 422 as "streamer offline".
 
 ### Token Management
 
