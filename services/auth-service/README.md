@@ -187,7 +187,7 @@ GET /api/v1/auth/twitch/authorize
 
 # 2. OAuth callback (Twitch redirects here)
 GET /api/v1/auth/twitch/callback?code=...&state=...
-→ Returns: { "token": "jwt-token", "user": {...} }
+→ Redirects to: {frontend}/auth/callback?code=<short-lived code>, or with ?error= (see "Login refusals")
 ```
 
 **YouTube OAuth**:
@@ -198,7 +198,7 @@ GET /api/v1/auth/youtube/authorize
 
 # 2. OAuth callback (Google redirects here)
 GET /api/v1/auth/youtube/callback?code=...&state=...
-→ Returns: { "token": "jwt-token", "user": {...} }
+→ Redirects to: {frontend}/auth/callback?code=<short-lived code>, or with ?error= (see "Login refusals")
 ```
 
 **Kick OAuth** (OAuth 2.1 + PKCE):
@@ -209,10 +209,19 @@ GET /api/v1/auth/kick/login
 
 # 2. OAuth callback (Kick redirects here)
 GET /api/v1/auth/kick/callback?code=...&state=...
-→ Redirects to: {frontend}/auth/callback?code=<short-lived code>
-→ or, when the Kick channel is already a source on another account:
-  {frontend}/auth/callback?error=duplicate_account&existing_username=...&platform=kick
+→ Redirects to: {frontend}/auth/callback?code=<short-lived code>, or with ?error= (see "Login refusals")
 ```
+
+**Login refusals**: a first login (no account has this platform id yet) that may not create an account redirects to the frontend callback page with an error instead of a code. Neither case signs the visitor in.
+
+```bash
+# The platform channel is already a source on another account's overlay
+{frontend}/auth/callback?error=duplicate_account&existing_username=<that account>&platform=kick
+# Another account already uses the handle as its username (unique across platforms, migration 043)
+{frontend}/auth/callback?error=username_taken&existing_username=<the visitor's own handle>&platform=kick
+```
+
+A matching username is not proof of identity: the same handle on two platforms can belong to two people. `username_taken` therefore creates nothing, links nothing to the account holding the name and reveals nothing about it. The owner signs in the way they did before and connects the platform to an overlay, after which that platform's login reaches the account (ADR-0016). Any other failure to find or create the account answers `500 {"error":"Failed to process user"}`, including an account lookup that fails for a reason other than "not found".
 
 Add-source and the advanced-controls re-consent (`GET /api/v1/auth/kick/moderation/:overlay_id`) resolve the streamer's channel **slug**, which is what the source and the linked credential are keyed by. The callback tries the user token first (needs `channel:read`) and falls back to an app access token (`client_credentials`) looking the channel up by broadcaster id, which needs no user scope. Kick slugs are case-insensitive, so a slug that differs only in case from an existing source or `kick_oauth_tokens` row (older rows were keyed by the display name) updates that row instead of adding a second one.
 

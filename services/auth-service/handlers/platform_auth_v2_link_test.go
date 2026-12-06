@@ -558,6 +558,9 @@ func loginRefusedOnTakenUsername(t *testing.T, existing *models.User, visitor *f
 	if got != nil {
 		t.Errorf("refused login returned account %s, which the callback would sign in", got.ID)
 	}
+	if dup.Code != "username_taken" {
+		t.Errorf("refusal code = %q, want username_taken", dup.Code)
+	}
 	if dup.ExistingUsername != visitor.username || dup.Platform != string(visitor.platform) {
 		t.Errorf("refusal names (%q, %q), want the visitor's own handle and platform (%q, %q)",
 			dup.ExistingUsername, dup.Platform, visitor.username, visitor.platform)
@@ -722,6 +725,30 @@ func TestLoginLookupFailure_DoesNotCreateAccount(t *testing.T) {
 	}
 	if accounts != 0 {
 		t.Errorf("a failed lookup still created %d account(s)", accounts)
+	}
+}
+
+// Create reports ErrUsernameTaken for the username constraint only. A platform id that is
+// already taken is another fault (two logins racing to create the same account) and must
+// not reach the visitor as "this username is in use".
+func TestCreate_TakenPlatformIDIsNotUsernameTaken(t *testing.T) {
+	pool, cleanup := setupLinkTestDB(t)
+	defer cleanup()
+
+	_, repo := newLinkTestHandler(t, pool)
+
+	owner := createTwitchTestUser(t, repo, nil)
+	err := repo.Create(context.Background(), &models.User{
+		TwitchID:       owner.TwitchID,
+		AuthProvider:   "twitch",
+		Username:       "someone_else",
+		DisplayName:    "Someone Else",
+		AccessToken:    "twitch-access-token",
+		RefreshToken:   "twitch-refresh-token",
+		TokenExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err == nil || errors.Is(err, repository.ErrUsernameTaken) {
+		t.Errorf("Create with a taken twitch_id returned %v, want a failure that is not ErrUsernameTaken", err)
 	}
 }
 

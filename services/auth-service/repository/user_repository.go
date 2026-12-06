@@ -54,7 +54,19 @@ func (r *UserRepository) DB() *pgxpool.Pool {
 	return r.db
 }
 
-// Create inserts a new user
+// ErrUsernameTaken means another account already holds the username, compared without case.
+var ErrUsernameTaken = errors.New("username already belongs to another account")
+
+// usernameUniqueConstraints are the names Postgres reports for a taken username: the
+// case-insensitive index from migration 043, and the column constraint it replaced, which
+// databases seeded from migrations/init still carry. Every other unique column on users
+// (id, twitch_id, google_id, kick_id) must not be read as a username collision.
+var usernameUniqueConstraints = map[string]bool{
+	"idx_users_username_lower_unique": true,
+	"users_username_key":              true,
+}
+
+// Create inserts a new user. It returns ErrUsernameTaken when the username is in use.
 func (r *UserRepository) Create(ctx context.Context, user *models.User) error {
 	user.ID = uuid.New().String()
 	user.CreatedAt = time.Now()
@@ -91,6 +103,10 @@ is_admin, access_token, refresh_token, token_expires_at, created_at, updated_at,
 	)
 
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && usernameUniqueConstraints[pgErr.ConstraintName] {
+			return ErrUsernameTaken
+		}
 		return fmt.Errorf("failed to create user: %w", err)
 	}
 
