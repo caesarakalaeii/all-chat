@@ -219,11 +219,16 @@ compares that key to `overlay_chat_sources.channel_id` for an exact match.
   (demand lost or channel removed), and by the webhook handler on subscription revocation.
 
 A verification or revocation carries only the broadcaster id and can land on any pod, so the
-handler looks the login up in the database (`queryLoginByBroadcasterID` in `webhooks/handler.go`):
-the Twitch-login `users` row, else the linked credential in `twitch_oauth_tokens` (ADR-0016), newest
-row first so a renamed channel resolves to its current login. The linked lookup is what gives an
-account that logged in with Kick or YouTube its `connected` before the first chat message; a quiet
-channel would otherwise sit at "Inactive" in the monitor.
+handler looks the login up in the database by Twitch id (`queryLoginByBroadcasterID` in
+`webhooks/handler.go`): the Twitch-login `users` row, else the linked credential in
+`twitch_oauth_tokens` (ADR-0016). The linked lookup is what gives an account that logged in with
+Kick or YouTube its `connected` before the first chat message; a quiet channel would otherwise sit
+at "Inactive" in the monitor.
+
+Two limits: a `users` row wins even when its username predates a Twitch rename the account has not
+logged in since, and linked rows are ordered by when each login was first linked. A channel renamed
+and linked under a new login resolves to the new one; a channel renamed back to a login it linked
+before resolves to the other one, because re-linking does not move `created_at`.
 
 Without this, channels moved off IRC to EventSub would show no Twitch indicator.
 

@@ -373,12 +373,18 @@ func conditionBroadcasterID(condition map[string]interface{}) string {
 	return ""
 }
 
-// queryLoginByBroadcasterID finds a broadcaster's login in the same two places the channel
-// manager takes a channel's credential from (channels.QueryActiveTwitchChannelCredentials,
-// ADR-0016): the Twitch-login users row, else the Twitch credential an account with another login
-// provider linked. The auth_provider filter is load-bearing: a linked account's users row carries
-// the twitch_id too, but its username is the Kick or YouTube name. A channel renamed and linked
-// again has one linked row per login, and the newest row holds the login Twitch uses now.
+// queryLoginByBroadcasterID maps a broadcaster id to a login by twitch_id, ignoring scopes and
+// expiry: the Twitch-login users row if there is one, else a Twitch credential an account with
+// another login provider linked (ADR-0016). The channel manager reads the same two tables the
+// other way round, by login, preferring a chat-scoped unexpired credential. The auth_provider
+// filter is load-bearing: a linked account's users row carries the twitch_id too, but its username
+// is the Kick or YouTube name.
+//
+// Two limits come from what is stored. A users row's username is only as fresh as that account's
+// last login or source add, and it wins over a newer linked row. Linked rows are ordered by when
+// each login was first linked, since the link upsert keeps created_at: a channel renamed and
+// linked under a new login resolves to the new one, but one renamed back to a login it linked
+// before stays on the other login.
 const queryLoginByBroadcasterID = `
 	SELECT c.login
 	FROM (
