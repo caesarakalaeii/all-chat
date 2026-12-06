@@ -223,15 +223,15 @@ Every `type=user` send to Kick (streamer, viewer, custom bot) carries `broadcast
 A failed single-platform send answers JSON `{ "error", "platform" }`, plus `details` where there is something to say; `streamerSendHTTPResponse` in `handlers/chat_send.go` holds the full mapping. auth-service itself never answers a send with 502 or 504, because Cloudflare replaces the body of an origin 502/504 with its own HTML page and the monitor then has nothing to show. That can still happen one hop earlier: api-gateway answers 502 when it cannot reach auth-service, and that body is replaced the same way.
 
 - Platform 401 is `reauth_required` (401), platform 403 is `missing_scope` (403).
-- A failure the phrase rules in `classifySendError` recognise (not live, platform not configured) keeps their answer, 422 `unavailable`, even when it arrived as a platform 4xx.
+- A failure the phrase rules in `classifySendError` recognise keeps their answer even when it arrived as a platform 4xx: not live or platform not configured is 422 `unavailable`, and a failed token refresh or decrypt is `reauth_required` (401). The rules match on the error text, which includes the platform's response body.
 - Any other platform 4xx except 408 and 429 is `send_failed` with 422: the platform refused this message. `details` carries the platform's own message.
 - Platform 408, 429 or 5xx, or a network failure, is `send_failed` with 503 and a "try again" text, since trying again is what helps.
 
-Text a platform put in a response (the `message` of an error body, Twitch's `drop_reason`) is only ever passed on as one line of at most 200 characters (`platformText`): in `details` here and in `detail` on the bot-send results.
+On the streamer and bot sends, text a platform put in a response (the `message` of an error body, Twitch's `drop_reason`) is passed on as one line of at most 200 characters (`platformText`): in `details` here and in `detail` on the bot-send results. The viewer send is the exception, see below.
 
 A send to `platform: "all"` reports failures per platform as `error_kind` in a 200 response (ADR-0024).
 
-The viewer send (`POST /api/v1/auth/viewer/chat/send`) classifies by error text only (`classifySendError`) and answers 503, not 422, for everything it cannot classify, a platform 4xx included. Its Kick and YouTube senders return untyped errors, so the platform's status is not known where the response is built, and the browser extension renders any 422 as "streamer offline".
+The viewer send (`POST /api/v1/auth/viewer/chat/send`) classifies by error text only (`classifySendError`), for every platform, and answers 503, not 422, for everything it cannot classify, a platform 4xx included: the platform's status is not known where the response is built, and the browser extension renders any 422 as "streamer offline". Its readable text is `description`; `details` carries the raw error text, platform body included, unbounded by `platformText`.
 
 ### Token Management
 

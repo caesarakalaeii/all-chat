@@ -480,8 +480,9 @@ func (h *ChatSendHandler) sendCustomBotKickMessage(ctx context.Context, acct *re
 // broadcaster_user_id as an integer and answers a JSON string with 400 "Invalid
 // request" (#1188), while we store the id as text. An id that is not a number
 // cannot address a channel; reconnecting Kick stores the numeric id again, hence
-// reauth_required. ParseUint with 63 bits takes no sign, so "+5" cannot turn into
-// somebody else's channel, and its result still fits Kick's signed integer.
+// reauth_required. ParseUint with 63 bits takes digits only, so a signed value is
+// refused as not being an id Kick issued, and the result still fits Kick's signed
+// integer.
 func kickUserChatBody(broadcasterID, message string) ([]byte, error) {
 	id, err := strconv.ParseUint(broadcasterID, 10, 63)
 	if err != nil {
