@@ -46,7 +46,7 @@ type EmoteClient interface {
 type CombinedEmoteClient interface {
 	EmoteClient
 	FetchCombinedEmotes(ctx context.Context, channel, platform, userID, twitchChannel, seventvSetID string) ([]models.Emote, error)
-	// FetchUserEmotes returns only the chatter's own set, without the channel's.
+	// FetchUserEmotes returns only the chatter's 7TV personal set, without the channel's.
 	FetchUserEmotes(ctx context.Context, platform, userID string) ([]models.Emote, error)
 }
 
