@@ -386,11 +386,14 @@ normalizers := map[string]normalizer.Normalizer{
   pattern) with one `*` per character, so every reader of `overlay:{id}` gets the
   censored text: OBS overlay, editor preview, browser extension, gateway replay buffer,
   credit-roll capture and engagement republish
-- Runs on every message where the chat, event and deletion paths meet, after enrichment
-  and before dedup and publish. Chat and events with text already load the
-  `overlay_configs` row it reads (7TV override, pronoun toggle), so it costs them no
-  extra query; an event without text and a deletion pay one read for it. If that read
-  fails the message is published unmasked
+- Runs where the chat, event and deletion paths meet, after enrichment and before dedup
+  and publish, and only for a message with something to mask (`hasTextToMask` in
+  `cmd/main.go`): a non-empty `message.text`, or a non-empty string under one of
+  `maskedMetadataKeys`. A message with nothing to mask (a follow, a sub without a
+  message, a like aggregate, a deletion) triggers no config read. The others already
+  load the `overlay_configs` row the mask reads (7TV override, pronoun toggle), so it
+  adds no query. If that read fails the message is published unmasked. An editor test
+  message loads the row once on its own
 - Covers `message.text`, the event metadata keys listed in `maskedMetadataKeys` (today
   `event.metadata.user_input`, the text of a Twitch channel-point redemption) and the
   overlay editor's test messages (`POST /internal/mock-messages`)
