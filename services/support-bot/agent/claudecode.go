@@ -95,10 +95,16 @@ type toolLogEntry struct {
 	result string
 }
 
-func (e toolLogEntry) size() int { return len(e.name) + len(e.args) + len(e.result) }
+func (e toolLogEntry) text() string {
+	return fmt.Sprintf("## %s %s\n%s\n\n", e.name, e.args, e.result)
+}
+
+// size is the rendered length, so that maxToolLog bounds the prompt text itself.
+func (e toolLogEntry) size() int { return len(e.text()) }
 
 const (
-	// maxToolLogResult bounds one tool result, and maxToolLog the whole log, so the
+	// maxToolLogResult bounds each part of one entry (the result, and the name and
+	// arguments, which the model chooses), and maxToolLog the whole log, so the
 	// write-up prompt stays a small fraction of the model's context.
 	maxToolLogResult = 2 << 10
 	maxToolLog       = 24 << 10
@@ -107,7 +113,11 @@ const (
 // recordToolCall appends one call to the session's bounded log, dropping the oldest
 // entries once the log is full. call holds s.mu around it.
 func (s *ccSession) recordToolCall(name, args, result string) {
-	e := toolLogEntry{name: name, args: args, result: clipTo(result, maxToolLogResult)}
+	e := toolLogEntry{
+		name:   clipTo(name, maxToolLogResult),
+		args:   clipTo(args, maxToolLogResult),
+		result: clipTo(result, maxToolLogResult),
+	}
 	s.toolLog = append(s.toolLog, e)
 	s.toolLogBytes += e.size()
 	for s.toolLogBytes > maxToolLog && len(s.toolLog) > 1 {
@@ -122,17 +132,18 @@ func (s *ccSession) toolLogText() string {
 	defer s.mu.Unlock()
 	var b strings.Builder
 	for _, e := range s.toolLog {
-		fmt.Fprintf(&b, "## %s %s\n%s\n\n", e.name, e.args, e.result)
+		b.WriteString(e.text())
 	}
 	return strings.TrimSpace(b.String())
 }
 
-// clipTo cuts s to at most n bytes, marking that it was cut.
+// clipTo cuts s to at most n bytes, marking that it was cut. A rune split by the cut
+// is dropped: the text goes into a prompt, which must stay valid UTF-8.
 func clipTo(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "\n…(truncated)"
+	return strings.ToValidUTF8(s[:n], "") + "\n…(truncated)"
 }
 
 // NewClaudeCode starts the MCP endpoint on 127.0.0.1 and prepares the CLI's HOME.
