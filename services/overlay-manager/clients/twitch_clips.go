@@ -30,7 +30,9 @@ import (
 )
 
 const (
-	twitchClipsURL = "https://api.twitch.tv/helix/clips"
+	twitchClipsURL   = "https://api.twitch.tv/helix/clips"
+	twitchUsersURL   = "https://api.twitch.tv/helix/users"
+	twitchStreamsURL = "https://api.twitch.tv/helix/streams"
 )
 
 // ClipData represents a single clip from Twitch API
@@ -78,11 +80,6 @@ func NewTwitchClipsClient(clientID, clientSecret string, logger *zap.Logger) *Tw
 
 // GetClips fetches clips for a broadcaster within a time range
 func (c *TwitchClipsClient) GetClips(ctx context.Context, broadcasterID string, startedAt, endedAt time.Time, maxCount int) ([]ClipData, error) {
-	token, err := c.getAccessToken(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get access token: %w", err)
-	}
-
 	params := url.Values{}
 	params.Add("broadcaster_id", broadcasterID)
 	if !startedAt.IsZero() {
@@ -92,125 +89,100 @@ func (c *TwitchClipsClient) GetClips(ctx context.Context, broadcasterID string, 
 		params.Add("ended_at", endedAt.Format(time.RFC3339))
 	}
 	if maxCount > 0 {
-		if maxCount > 100 {
-			maxCount = 100
-		}
-		params.Add("first", fmt.Sprintf("%d", maxCount))
-	}
-
-	urlStr := twitchClipsURL + "?" + params.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Client-Id", c.clientID)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to call clips API: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("twitch API returned status %d", resp.StatusCode)
+		params.Add("first", fmt.Sprintf("%d", min(maxCount, 100)))
 	}
 
 	var clipResp ClipsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&clipResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+	if err := c.helixGet(ctx, twitchClipsURL+"?"+params.Encode(), &clipResp); err != nil {
+		return nil, err
 	}
-
 	return clipResp.Data, nil
 }
 
 // GetUserID resolves a Twitch username to its broadcaster ID
 func (c *TwitchClipsClient) GetUserID(ctx context.Context, username string) (string, error) {
-	token, err := c.getAccessToken(ctx)
-	if err != nil {
-		return "", fmt.Errorf("failed to get access token: %w", err)
-	}
-
-	params := url.Values{}
-	params.Add("login", username)
-
-	urlStr := "https://api.twitch.tv/helix/users?" + params.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
-	if err != nil {
-		return "", fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Client-Id", c.clientID)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("failed to call users API: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("twitch users API returned status %d", resp.StatusCode)
-	}
-
 	var usersResp struct {
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&usersResp); err != nil {
-		return "", fmt.Errorf("failed to decode response: %w", err)
+	if err := c.helixGet(ctx, twitchUsersURL+"?"+url.Values{"login": {username}}.Encode(), &usersResp); err != nil {
+		return "", err
 	}
-
 	if len(usersResp.Data) == 0 {
 		return "", fmt.Errorf("user not found: %s", username)
 	}
-
 	return usersResp.Data[0].ID, nil
 }
 
 // GetStreamStartedAt returns when the channel's current live stream started,
 // or the zero time when the channel is offline.
 func (c *TwitchClipsClient) GetStreamStartedAt(ctx context.Context, login string) (time.Time, error) {
-	token, err := c.getAccessToken(ctx)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("failed to get access token: %w", err)
-	}
-
-	urlStr := "https://api.twitch.tv/helix/streams?" + url.Values{"user_login": {login}}.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("failed to create request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Client-Id", c.clientID)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("failed to call streams API: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return time.Time{}, fmt.Errorf("twitch streams API returned status %d", resp.StatusCode)
-	}
-
 	var streamsResp struct {
 		Data []struct {
 			StartedAt time.Time `json:"started_at"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&streamsResp); err != nil {
-		return time.Time{}, fmt.Errorf("failed to decode response: %w", err)
+	if err := c.helixGet(ctx, twitchStreamsURL+"?"+url.Values{"user_login": {login}}.Encode(), &streamsResp); err != nil {
+		return time.Time{}, err
 	}
 	if len(streamsResp.Data) == 0 {
 		return time.Time{}, nil
 	}
 	return streamsResp.Data[0].StartedAt, nil
+}
+
+// helixGet GETs a Helix endpoint with the app token and decodes the JSON body
+// into out. Twitch can invalidate an app token long before its expiry; a 401
+// drops the cached token and retries once with a fresh one, so a dead token
+// costs one extra request instead of failing every call until the pod restarts.
+func (c *TwitchClipsClient) helixGet(ctx context.Context, endpoint string, out any) error {
+	for attempt := 0; ; attempt++ {
+		token, err := c.getAccessToken(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to get access token: %w", err)
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return fmt.Errorf("failed to create request: %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Client-Id", c.clientID)
+
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			return fmt.Errorf("failed to call twitch API: %w", err)
+		}
+
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			resp.Body.Close()
+			c.logger.Warn("Twitch API returned 401, refreshing app token and retrying",
+				zap.String("path", req.URL.Path))
+			c.invalidateToken(token)
+			continue
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("twitch API %s returned status %d", req.URL.Path, resp.StatusCode)
+		}
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			return fmt.Errorf("failed to decode response: %w", err)
+		}
+		return nil
+	}
+}
+
+// invalidateToken drops the cached app token if it is still the one that just
+// failed, so a token another goroutine already refreshed is kept.
+func (c *TwitchClipsClient) invalidateToken(failed string) {
+	c.tokenMu.Lock()
+	defer c.tokenMu.Unlock()
+	if c.accessToken == failed {
+		c.accessToken = ""
+		c.tokenExpiry = time.Time{}
+	}
 }
 
 // getAccessToken gets or refreshes app access token using client credentials flow
