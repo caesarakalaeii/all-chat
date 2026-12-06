@@ -989,11 +989,17 @@ func (h *PlatformAuthHandlerV2) HandleCallback(platform oauth.Platform) gin.Hand
 			if err != nil {
 				var dupErr *ErrDuplicateAccount
 				if errors.As(err, &dupErr) {
-					h.logger.Warn("Duplicate account registration blocked",
-						zap.String("platform", string(platform)),
-						zap.String("reason", dupErr.Code),
-						zap.String("existing_username", dupErr.ExistingUsername),
-					)
+					if dupErr.Code == "username_taken" {
+						h.logger.Warn("Login refused: another account already uses the handle as its username",
+							zap.String("platform", string(platform)),
+							zap.String("handle", dupErr.ExistingUsername),
+						)
+					} else {
+						h.logger.Warn("Duplicate account registration blocked",
+							zap.String("platform", string(platform)),
+							zap.String("existing_username", dupErr.ExistingUsername),
+						)
+					}
 					redirectURL := origin + "/auth/callback?" + url.Values{
 						"error":             {dupErr.Code},
 						"existing_username": {dupErr.ExistingUsername},
@@ -1298,11 +1304,8 @@ func (h *PlatformAuthHandlerV2) getOrCreateUser(
 	var err error
 
 	// Try to get existing user based on platform
-	// Facebook and Instagram logins have no users-table platform ID column
-	// (like Discord); an existing same-provider account is found by
-	// auth_provider + username.
 	if platform == oauth.PlatformFacebook || platform == oauth.PlatformInstagram {
-		user, err = h.userRepo.GetByUsername(ctx, platformUser.GetUsername())
+		user, err = h.userRepo.GetByMetaUserID(ctx, platformUser.GetID())
 	} else {
 		switch platform {
 		case oauth.PlatformTwitch:

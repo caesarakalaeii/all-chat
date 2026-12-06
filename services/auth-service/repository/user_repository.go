@@ -204,6 +204,30 @@ WHERE LOWER(username) = LOWER($1)
 	return user, nil
 }
 
+// GetByMetaUserID retrieves the account a Facebook or Instagram login created. Those logins
+// have no id column: their username is the app-scoped Meta user id, which is the same for
+// both because they share one Meta app (ADR-0062). The auth_provider filter is what keeps
+// an account of another platform whose username is the same digits from answering.
+func (r *UserRepository) GetByMetaUserID(ctx context.Context, metaUserID string) (*models.User, error) {
+	query := `
+SELECT id, twitch_id, google_id, kick_id, auth_provider, username, display_name, profile_image_url,
+           is_admin, is_premium, is_beta_tester, is_ambassador, is_banned, banned_at, banned_reason, banned_by,
+           access_token, refresh_token, token_expires_at, created_at, updated_at, onboarding_completed_at, tos_accepted
+FROM users
+WHERE LOWER(username) = LOWER($1) AND auth_provider IN ('facebook', 'instagram')
+`
+
+	user, err := r.scanUser(r.db.QueryRow(ctx, query, metaUserID))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrUserNotFound
+		}
+		return nil, fmt.Errorf("failed to get user by Meta user id: %w", err)
+	}
+
+	return user, nil
+}
+
 // Update updates an existing user
 func (r *UserRepository) Update(ctx context.Context, user *models.User) error {
 	user.UpdatedAt = time.Now()
