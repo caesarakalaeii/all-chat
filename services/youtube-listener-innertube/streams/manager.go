@@ -144,10 +144,12 @@ type Manager struct {
 	demandedChannels map[string]bool // channelID -> has demand; nil = no filtering (backward compat)
 
 	// Discovery give-up tracking: channels whose discovery loop stopped after
-	// maxDiscoveryDuration of fruitless polling. Periodic sync skips these until a
-	// refresh (demand re-assertion) clears the marker. Guarded by gaveUpMu.
+	// maxDiscoveryDuration of fruitless polling, each with the overlays it serves.
+	// Periodic sync skips these until a refresh (demand change, Rediscover, or a
+	// go-live on another platform of one of those overlays) clears the marker.
+	// Guarded by gaveUpMu.
 	gaveUpMu        sync.Mutex
-	gaveUpDiscovery map[string]bool
+	gaveUpDiscovery map[string]map[string]struct{} // channelID → overlay IDs
 
 	// Per-channel debounce timers for demand-loss. Cancelled if demand is restored
 	// before the timer fires, preventing brief WebSocket disconnects from killing
@@ -201,7 +203,7 @@ func NewManager(
 		pins:                     make(map[string]string),
 		pinProbedAt:              make(map[string]time.Time),
 		companionProbedAt:        make(map[string]time.Time),
-		gaveUpDiscovery:          make(map[string]bool),
+		gaveUpDiscovery:          make(map[string]map[string]struct{}),
 		demandStopTimers:         make(map[string]*time.Timer),
 		stopChan:                 make(chan struct{}),
 	}
@@ -227,6 +229,11 @@ func (m *Manager) Start(ctx context.Context) error {
 	// stream is live and expires shortly after it ends (see streamStateRefreshLoop).
 	m.wg.Add(1)
 	go m.streamStateRefreshLoop(ctx)
+
+	// One subscription to every overlay's cross-platform events (platform:event:*),
+	// so a go-live elsewhere reaches discovery loops and parked channels alike.
+	m.wg.Add(1)
+	go m.platformEventLoop(ctx)
 
 	// TODO: Add PostgreSQL LISTEN for instant source changes
 	// For now, rely on periodic sync only
@@ -392,10 +399,6 @@ func (m *Manager) startAsyncDiscovery(channelID, overlayID string, opts Discover
 		zap.String("overlay_id", overlayID),
 	)
 
-	// Subscribe to cross-platform events for this overlay
-	m.wg.Add(1)
-	go m.subscribeToPlatformEvents(discoveryCtx, state)
-
 	// Start discovery loop in background
 	m.wg.Add(1)
 	go m.discoveryLoop(discoveryCtx, state)
@@ -407,8 +410,9 @@ func (m *Manager) startAsyncDiscovery(channelID, overlayID string, opts Discover
 // such channels that is an unacceptable, near-DDoS request volume against
 // YouTube's InnerTube endpoints. After this much wall-clock time of fruitless
 // polling the loop stops, surfaces an error on the platform indicator, and waits
-// for a refresh — a demand re-assertion (overlay reconnect/page refresh), see
-// clearGaveUpForDemandChanges — before polling again.
+// for a refresh before polling again: a demand change (see
+// clearGaveUpForDemandChanges), a Rediscover, or another platform on one of the
+// channel's overlays going live (see resumeParkedForOverlay).
 const maxDiscoveryDuration = 1 * time.Hour
 
 // discoveryLoop attempts discovery with exponential backoff.
@@ -457,8 +461,7 @@ func (m *Manager) discoveryLoop(ctx context.Context, state *DiscoveryState) {
 		// m.discovering), so nothing else would ever stop it before the give-up cap.
 		// Cancelling our own context here is safe: every path that starts a poller
 		// returns from this loop immediately, so no poller is bound to this context
-		// at the top of an iteration — only the cross-platform event subscriber is,
-		// and that must shut down with us.
+		// at the top of an iteration.
 		if !m.ownsDiscovery(state) {
 			m.logger.Info("Discovery reservation lost to another loop, exiting",
 				zap.String("channel_id", state.ChannelID),
@@ -640,11 +643,12 @@ func (m *Manager) discoveryLoop(ctx context.Context, state *DiscoveryState) {
 			return
 		case <-state.ResetBackoffChan:
 			// Cross-platform trigger: another platform went live, retry immediately.
-			// Reset the attempt counter so a dormant channel returns to aggressive
-			// discovery — a sibling platform going live is a strong signal this
-			// streamer is about to be live too.
+			// Reset the attempt counter and the give-up clock so a dormant channel
+			// returns to aggressive discovery for a full window: a sibling platform
+			// going live is a strong signal this streamer is about to be live too.
 			timer.Stop()
 			state.Attempts = 0
+			state.StartedAt = time.Now()
 			m.logger.Info("Backoff reset by cross-platform event, retrying discovery immediately",
 				zap.String("channel_id", state.ChannelID),
 				zap.String("overlay_id", state.OverlayID),
@@ -659,9 +663,9 @@ func (m *Manager) discoveryLoop(ctx context.Context, state *DiscoveryState) {
 // giveUpDiscovery stops discovery for a channel that has been polled for
 // maxDiscoveryDuration without finding a live stream. It surfaces an error on
 // the platform indicator and removes the channel from the in-progress set so a
-// refresh (overlay reconnect → demand re-assertion) can restart discovery. The
-// gave-up marker prevents the periodic source sync from immediately restarting
-// the loop — the channel stays parked until that refresh arrives.
+// refresh can restart discovery. The gave-up marker prevents the periodic source
+// sync from immediately restarting the loop — the channel stays parked until a
+// demand change, a Rediscover, or a go-live on another platform of its overlays.
 func (m *Manager) giveUpDiscovery(state *DiscoveryState) {
 	m.logger.Warn("Discovery gave up after max duration, awaiting refresh to avoid hammering YouTube",
 		zap.String("channel_id", state.ChannelID),
@@ -683,26 +687,26 @@ func (m *Manager) giveUpDiscovery(state *DiscoveryState) {
 		Platform:     "youtube",
 		ChannelID:    state.ChannelID,
 		Status:       "paused",
-		ErrorMessage: "No live stream found after 1h — discovery paused; hit Rediscover in your chat monitor when you go live",
+		ErrorMessage: "No live stream found after 1h — discovery paused until Twitch goes live on this overlay, or hit Rediscover in your chat monitor when you go live",
 	})
 
 	// Mark gave-up first, then drop the in-progress reservation, so there is no
 	// window in which the channel looks idle to a concurrent periodic sync.
-	m.markDiscoveryGaveUp(state.ChannelID)
+	m.markDiscoveryGaveUp(state.ChannelID, state.OverlayID)
 	m.cleanupDiscoveryState(state)
 
-	// Stop the cross-platform subscription goroutine for this discovery.
 	if state.CancelFunc != nil {
 		state.CancelFunc()
 	}
 }
 
 // markDiscoveryGaveUp records that discovery for a channel has stopped and is
-// awaiting a refresh.
-func (m *Manager) markDiscoveryGaveUp(channelID string) {
+// awaiting a refresh. overlayID is the overlay the loop ran for; syncSources adds
+// the channel's other overlays (updateParkedOverlays).
+func (m *Manager) markDiscoveryGaveUp(channelID, overlayID string) {
 	m.gaveUpMu.Lock()
-	m.gaveUpDiscovery[channelID] = true
-	m.gaveUpMu.Unlock()
+	defer m.gaveUpMu.Unlock()
+	m.gaveUpDiscovery[channelID] = map[string]struct{}{overlayID: {}}
 }
 
 // hasDiscoveryGivenUp reports whether discovery for a channel is parked awaiting
@@ -710,7 +714,25 @@ func (m *Manager) markDiscoveryGaveUp(channelID string) {
 func (m *Manager) hasDiscoveryGivenUp(channelID string) bool {
 	m.gaveUpMu.Lock()
 	defer m.gaveUpMu.Unlock()
-	return m.gaveUpDiscovery[channelID]
+	_, parked := m.gaveUpDiscovery[channelID]
+	return parked
+}
+
+// updateParkedOverlays reports whether a channel is parked and, if so, replaces
+// the overlays whose go-live resumes it with the current source list, so an event
+// on any overlay showing the channel wakes it, not just the one discovery ran for.
+func (m *Manager) updateParkedOverlays(channelID string, overlayIDs []string) bool {
+	m.gaveUpMu.Lock()
+	defer m.gaveUpMu.Unlock()
+	if _, parked := m.gaveUpDiscovery[channelID]; !parked {
+		return false
+	}
+	overlays := make(map[string]struct{}, len(overlayIDs))
+	for _, id := range overlayIDs {
+		overlays[id] = struct{}{}
+	}
+	m.gaveUpDiscovery[channelID] = overlays
+	return true
 }
 
 // clearGaveUpForDemandChanges treats any change in a channel's demand status
@@ -731,49 +753,92 @@ func (m *Manager) clearGaveUpForDemandChanges(prev, demanded map[string]bool) {
 	}
 }
 
-// subscribeToPlatformEvents subscribes to cross-platform events for an overlay
-// and signals backoff reset when other platforms go live.
-//
-// KNOWN LEAK, do not "fix" it by cancelling on success: this goroutine only exits
-// on ctx.Done(), and the paths in discoveryLoop that start a poller deliberately
-// return *without* cancelling, because startPoller passes that same context to
-// poller.Start — cancelling it would kill the live poller and stop message
-// delivery. So a successful discovery leaves one subscriber goroutine and one
-// Redis subscription behind for the process lifetime. Closing it properly means
-// decoupling the poller's context from the discovery context first.
-func (m *Manager) subscribeToPlatformEvents(ctx context.Context, state *DiscoveryState) {
+// resumeParkedForOverlay clears the give-up marker of every channel parked on
+// overlayID and returns those channels. Another platform of the overlay going
+// live is the refresh a parked channel waits for: the streamer is about to go
+// live on YouTube too, and an overlay that stays connected around the clock
+// never produces the demand change that would otherwise resume discovery.
+func (m *Manager) resumeParkedForOverlay(overlayID string) []string {
+	m.gaveUpMu.Lock()
+	defer m.gaveUpMu.Unlock()
+	var resumed []string
+	for ch, overlays := range m.gaveUpDiscovery {
+		if _, ok := overlays[overlayID]; ok {
+			delete(m.gaveUpDiscovery, ch)
+			resumed = append(resumed, ch)
+		}
+	}
+	return resumed
+}
+
+const platformEventPrefix = "platform:event:"
+
+// platformEventLoop receives every overlay's cross-platform events (published by
+// the other listeners, e.g. Twitch stream.online) on one pattern subscription for
+// the manager's lifetime and hands each to onPlatformEvent.
+func (m *Manager) platformEventLoop(ctx context.Context) {
 	defer m.wg.Done()
+	if m.redisClient == nil {
+		return
+	}
 
-	eventChannel := fmt.Sprintf("platform:event:%s", state.OverlayID)
-	pubsub := m.redisClient.Subscribe(ctx, eventChannel)
+	pubsub := m.redisClient.PSubscribe(ctx, platformEventPrefix+"*")
 	defer pubsub.Close()
-
-	m.logger.Info("Subscribed to cross-platform events",
-		zap.String("channel_id", state.ChannelID),
-		zap.String("overlay_id", state.OverlayID),
-		zap.String("event_channel", eventChannel),
-	)
+	events := pubsub.Channel()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case msg := <-pubsub.Channel():
-			// Another platform went live on this overlay - signal backoff reset
-			m.logger.Info("Cross-platform event received, signaling backoff reset",
-				zap.String("channel_id", state.ChannelID),
-				zap.String("overlay_id", state.OverlayID),
-				zap.String("event", msg.Payload),
-			)
-
-			// Non-blocking send to avoid deadlock
-			select {
-			case state.ResetBackoffChan <- struct{}{}:
-			default:
-				// Channel full or discovery not waiting - ignore
+		case <-m.stopChan:
+			return
+		case msg, ok := <-events:
+			if !ok {
+				return
 			}
+			m.onPlatformEvent(ctx, strings.TrimPrefix(msg.Channel, platformEventPrefix), msg.Payload)
 		}
 	}
+}
+
+// onPlatformEvent reacts to another platform of overlayID going live: running
+// discovery loops for the overlay retry immediately, and channels parked on it
+// are resumed by a fresh sync.
+func (m *Manager) onPlatformEvent(ctx context.Context, overlayID, payload string) {
+	m.mu.RLock()
+	for _, state := range m.discovering {
+		if state.OverlayID != overlayID {
+			continue
+		}
+		m.logger.Info("Cross-platform event received, signaling backoff reset",
+			zap.String("channel_id", state.ChannelID),
+			zap.String("overlay_id", overlayID),
+			zap.String("event", payload),
+		)
+		select {
+		case state.ResetBackoffChan <- struct{}{}:
+		default:
+			// A reset is already pending.
+		}
+	}
+	m.mu.RUnlock()
+
+	resumed := m.resumeParkedForOverlay(overlayID)
+	if len(resumed) == 0 {
+		return
+	}
+	m.logger.Info("Cross-platform event received, resuming parked discovery",
+		zap.Strings("channel_ids", resumed),
+		zap.String("overlay_id", overlayID),
+		zap.String("event", payload),
+	)
+	// The sync re-reads each channel's strategy and pin from source-manager, the
+	// same path Rediscover takes.
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		m.syncSources(ctx)
+	}()
 }
 
 // startPoller starts a poller for a discovered stream
@@ -1571,8 +1636,9 @@ func (m *Manager) syncSources(ctx context.Context) {
 		}
 
 		// Skip channels whose discovery gave up after maxDiscoveryDuration. They
-		// stay parked until a refresh (demand re-assertion) clears the marker.
-		if m.hasDiscoveryGivenUp(channelID) {
+		// stay parked until a refresh clears the marker; recording every overlay
+		// of the channel lets a go-live on any of them resume it.
+		if m.updateParkedOverlays(channelID, info.OverlayIDs) {
 			continue
 		}
 

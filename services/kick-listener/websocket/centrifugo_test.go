@@ -343,8 +343,16 @@ func TestCentrifugo_ReconnectResubscribesWithFreshToken(t *testing.T) {
 	if again.token != "tok-2" {
 		t.Errorf("reconnect token = %q, want a fresh tok-2", again.token)
 	}
-	if ch := subscribedChannel(t, again.nextCmd(t, "subscribe")); ch != "chatrooms.7.v2" {
-		t.Fatalf("resubscribed %q, want chatrooms.7.v2", ch)
+	// A chatroom is two subscriptions (chat and gift alias), resubscribed in
+	// no particular order.
+	got := map[string]bool{}
+	for range 2 {
+		got[subscribedChannel(t, again.nextCmd(t, "subscribe"))] = true
+	}
+	for _, want := range []string{"chatrooms.7.v2", "chatroom_7"} {
+		if !got[want] {
+			t.Errorf("%s not resubscribed; got %v", want, got)
+		}
 	}
 }
 
