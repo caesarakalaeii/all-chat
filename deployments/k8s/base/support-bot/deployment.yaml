@@ -1,3 +1,6 @@
+# Self-hosting template. Production runs from the deploy repository, not from this
+# file. Values left empty are specific to your Discord server, GitHub account or
+# monitoring: fill them in, or leave the optional ones empty to keep the feature off.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,9 +18,9 @@ spec:
       labels:
         app: support-bot
     spec:
-      # The read-only kubectl tool authenticates as this ServiceAccount (get/list/watch
-      # only — see caesar-deployment support-bot-rbac.yaml). The token is auto-mounted so
-      # kubectl uses in-cluster config.
+      # The read-only kubectl tool authenticates as this ServiceAccount, which is not
+      # shipped here: create it with a get/list/watch-only Role in the namespace. The
+      # token is auto-mounted so kubectl uses in-cluster config.
       serviceAccountName: support-bot
       securityContext:
         runAsNonRoot: true
@@ -86,17 +89,17 @@ spec:
                   name: allchat-secrets
                   key: SUPPORT_BOT_DISCORD_TOKEN
             - name: DISCORD_CLIENT_ID
-              value: "1485959612334346342"
+              value: "" # your Discord application ID
             - name: DISCORD_GUILD_ID
-              value: "1441528700259663884"
-            # --- Local LLM (vLLM, OpenAI-compatible). BASE_URL is the vLLM server root
-            #     (client appends /v1/chat/completions); MODEL must be one of the
-            #     --served-model-name values. API key = vLLM access key, sent as
-            #     "Authorization: Bearer <key>". ---
+              value: "" # optional: the only guild the bot answers in
+            # --- OpenAI-compatible LLM endpoint, used when neither Claude secret below
+            #     is set. BASE_URL is the server root (the client appends
+            #     /v1/chat/completions); MODEL is a fallback pin, the bot asks
+            #     /v1/models at boot. API key is sent as "Authorization: Bearer <key>". ---
             - name: LOCAL_LLM_BASE_URL
-              value: "https://coding-gateway.tools.sipgate.net"
+              value: ""
             - name: LOCAL_LLM_MODEL
-              value: "XiaomiMiMo/MiMo-V2.6-Pro-verda"
+              value: ""
             - name: LOCAL_LLM_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -127,30 +130,30 @@ spec:
             - name: GITHUB_OWNER
               value: "caesarakalaeii"
             - name: GITHUB_BOT_LOGIN
-              value: "caesarakalaeii"
+              value: "" # the login GITHUB_TOKEN belongs to
             - name: ALL_CHAT_REPO_PATH
               value: "/repos/all-chat"
             - name: ALL_CHAT_EXTENSION_REPO_PATH
               value: "/repos/all-chat-extension"
             # --- Access control ---
             - name: LEAD_DEVELOPER_DISCORD_ID
-              value: "198569499228766208"
+              value: "" # optional: Discord user pinged on infra findings
             # Comma-separated Discord UIDs granted ADMIN (code-write via GitHub PRs +
             # reviews). Everyone else is SUPPORT (read-only, redacted). Maintainers only.
             - name: SUPPORT_BOT_ADMIN_DISCORD_IDS
-              value: "198569499228766208"
+              value: ""
             - name: MODERATION_GUILD_ID
-              value: "1441528700259663884"
+              value: "" # optional: enables cross-channel-spam auto-ban in this guild
             # Sticky reminder. No expiry: emptying or removing either var turns it off.
             # Needs the Manage Messages permission in each channel.
             - name: STICKY_CHANNEL_IDS
-              value: "1441528702839164961,1441528843155280103"
+              value: ""
             # {bot} is replaced with the bot's own mention at post time.
             - name: STICKY_MESSAGE
-              value: "🏖️ Heads up: the maintainer is on vacation right now. For any help, ping {bot} and it'll answer in a thread. Urgent issues will still be looked at when they're back."
-            # --- Grafana (Loki + Prometheus, read-only) ---
+              value: ""
+            # --- Grafana (Loki + Prometheus, read-only); empty URL disables the tools ---
             - name: GRAFANA_URL
-              value: "https://grafana.caes.ar"
+              value: ""
             - name: GRAFANA_SERVICE_ACCOUNT_TOKEN
               valueFrom:
                 secretKeyRef:

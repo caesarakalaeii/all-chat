@@ -15,7 +15,7 @@ Migrations are part of the same flow: `migrations/Dockerfile` builds `allchat-mi
 
 ## What the base manifests are for
 
-`deployments/k8s/base/` is a kustomize overlay (`kubectl apply -k deployments/k8s/base/`) with one Deployment (+ optional `hpa.yaml`) per service, shared `configmap.yaml`, `networkpolicies.yaml`, and the `images:` block that rewrites local image names to `ghcr.io/caesarakalaeii/allchat-*:main`. Keep it as a self-contained local/dev layer; production is managed in the deploy repository.
+`deployments/k8s/base/` is a kustomize overlay (`kubectl apply -k deployments/k8s/base/`) with one Deployment (+ optional `hpa.yaml`) per service, shared `configmap.yaml`, `networkpolicies.yaml`, and the `images:` block that rewrites local image names to `ghcr.io/caesarakalaeii/allchat-*:main`. It is a template for self-hosters and local clusters, nothing more: production runs from the deploy repository (ArgoCD, `apps/workloads/all-chat/`), and production settings go only there. A new service or env var gets a self-host entry here with an empty value or a placeholder, never our deployment's value; `.github/workflows/self-host-manifests.yml` rejects Discord IDs and `caes.ar` hosts under `deployments/k8s/`.
 
 ConfigMap `allchat-config` holds non-secret settings (service URLs, `DATABASE_HOST: allchat-cluster-rw.allchat.svc.cluster.local`, `FRONTEND_URL`, Patreon campaign keys, `LOG_LEVEL`). Secrets live in `allchat-secrets` (database password, `JWT_SECRET`, Twitch/YouTube/Kick OAuth, `TOKEN_ENCRYPTION_KEY_V1`, `SUPPORT_BOT_*`) and are deployed from outside this repo — never commit secret values. `redis/secret.yaml` is deliberately not listed in the kustomization so an apply cannot overwrite a live `REDIS_PASSWORD` back to empty.
 
