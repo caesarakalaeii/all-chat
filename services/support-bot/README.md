@@ -145,7 +145,8 @@ go vet ./...
 ## Deploy
 
 Container image `ghcr.io/caesarakalaeii/allchat-support-bot`; auto-rolled by Keel. The
-Dockerfile builds from the repo root and bundles `kubectl`. Kubernetes manifests live in
-`deployments/k8s/base/support-bot/` (this repo) and `apps/workloads/all-chat/` in the
-caesar-deployment repo (authoritative). The read-only cluster RBAC is in
-`support-bot-rbac.yaml` there.
+Dockerfile builds from the repo root and bundles `kubectl`. Production runs from
+`apps/workloads/all-chat/` in the caesar-deployment repo, which also holds the read-only
+cluster RBAC (`support-bot-rbac.yaml`); change production settings, including the sticky
+reminder, there. `deployments/k8s/base/support-bot/` here is a self-hosting template with
+the server-specific values left empty, and it ships no ServiceAccount or RBAC.

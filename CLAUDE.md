@@ -166,6 +166,8 @@ Fixes may still go to `main` through PRs.
 
 **Gap:** only frontend and api-gateway have a beta deployment next to prod. The beta-platform listeners (facebook, goodgame, owncast, picarto) run from `:beta` only, and every other service runs from `:main` only. A backend feature in any other service has no beta environment, so a human decides how to stage it.
 
+**Production config lives only in caesar-deployment.** ArgoCD deploys from `apps/workloads/all-chat/` there; nothing in this repo's `deployments/k8s/` reaches the cluster. Those manifests are a template for self-hosters: change production settings (channel IDs, Discord or GitHub identities, hostnames, replica counts) in caesar-deployment only, and touch `deployments/k8s/` only when a self-hoster needs it, for example a new service or a new env var, with an empty value or a placeholder. The `self-host manifests` check (`.github/workflows/self-host-manifests.yml`) fails a PR that adds Discord IDs or `caes.ar` hosts there.
+
 On top of the cycle, a new user-facing feature is not "done" until all four of these release steps are covered:
 
 1. **Premium toggle.** New features ship behind a premium feature gate (ADR-0008: the `feature_gates` table, enforced via `shared/middleware` RequirePremium/RequireEarlyAccess, managed through the admin feature-gates API). This lets premium/beta access be flipped without a deploy.
