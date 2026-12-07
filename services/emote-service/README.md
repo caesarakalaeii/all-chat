@@ -28,7 +28,7 @@ The Emote Service fetches and caches third-party emotes from multiple providers 
 
 **Query Parameters**:
 - `platform` (optional): Platform name (twitch, youtube, kick, tiktok). When set to non-Twitch platform, Twitch global emotes are included.
-- `user_id` (optional): User ID for user-specific emotes (currently 7TV only).
+- `user_id` (optional): the chatter's id, to add their 7TV personal emote set (the set with the PERSONAL flag; not the set active in the chatter's own channel). The channel's 7TV set comes from the same cache entry as a request without `user_id`; only the personal set is looked up, in parallel, and cached per chatter (`7tv:user:{platform}:{user_id}`). A failed chatter lookup still returns the channel's emotes (ADR-0095).
 
 **Example**:
 ```bash
@@ -38,7 +38,7 @@ curl http://localhost:8083/emotes/channel/xqc
 # YouTube channel (includes Twitch global emotes like Kappa, PogChamp)
 curl "http://localhost:8083/emotes/channel/somechannel?platform=youtube"
 
-# With user-specific emotes
+# With the chatter's 7TV personal emotes
 curl "http://localhost:8083/emotes/channel/xqc?platform=twitch&user_id=123456"
 ```
 

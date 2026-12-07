@@ -46,6 +46,8 @@ type EmoteClient interface {
 type CombinedEmoteClient interface {
 	EmoteClient
 	FetchCombinedEmotes(ctx context.Context, channel, platform, userID, twitchChannel, seventvSetID string) ([]models.Emote, error)
+	// FetchUserEmotes returns only the chatter's 7TV personal set, without the channel's.
+	FetchUserEmotes(ctx context.Context, platform, userID string) ([]models.Emote, error)
 }
 
 // EmoteCache interface for caching emotes
@@ -353,38 +355,44 @@ func cacheWriteContext(ctx context.Context) (context.Context, context.CancelFunc
 
 // fetchWithCache attempts to fetch from cache first, then from API if cache miss
 func (h *EmoteHandler) fetchWithCache(ctx context.Context, client EmoteClient, provider, channel string) ([]models.Emote, error) {
-	// Try cache first
-	emotes, err := h.cache.Get(ctx, provider, channel)
+	return h.fetchCached(ctx, provider, channel, func() ([]models.Emote, error) {
+		return client.FetchEmotes(ctx, channel)
+	})
+}
+
+// fetchCached serves cacheKey from the cache, else calls fetch and caches its
+// result. A provider in rate-limit cooldown is not called; a failed fetch goes
+// through handleFetchError and is returned.
+func (h *EmoteHandler) fetchCached(ctx context.Context, provider, cacheKey string, fetch func() ([]models.Emote, error)) ([]models.Emote, error) {
+	emotes, err := h.cache.Get(ctx, provider, cacheKey)
 	if err == nil {
 		h.logger.Debug("Cache hit",
 			zap.String("provider", provider),
-			zap.String("channel", channel),
+			zap.String("key", cacheKey),
 			zap.Int("count", len(emotes)))
 		return emotes, nil
 	}
-
-	// Cache miss - fetch from API
 	if !errors.Is(err, cache.ErrCacheMiss) {
 		h.logger.Warn("Cache error, fetching from API",
 			zap.String("provider", provider),
-			zap.String("channel", channel),
+			zap.String("key", cacheKey),
 			zap.Error(err))
 	}
 
 	if h.providerInCooldown(provider) {
 		h.logger.Debug("Provider in rate-limit cooldown, skipping upstream fetch",
 			zap.String("provider", provider),
-			zap.String("channel", channel))
+			zap.String("key", cacheKey))
 		return nil, &clients.RateLimitedError{Provider: provider}
 	}
 
 	h.logger.Debug("Cache miss, fetching from API",
 		zap.String("provider", provider),
-		zap.String("channel", channel))
+		zap.String("key", cacheKey))
 
-	emotes, err = client.FetchEmotes(ctx, channel)
+	emotes, err = fetch()
 	if err != nil {
-		h.handleFetchError(ctx, provider, channel, err)
+		h.handleFetchError(ctx, provider, cacheKey, err)
 		return nil, err
 	}
 	h.recordAPIResult(provider, nil)
@@ -392,10 +400,10 @@ func (h *EmoteHandler) fetchWithCache(ctx context.Context, client EmoteClient, p
 	// Store in cache (best effort - don't fail if cache set fails)
 	setCtx, cancel := cacheWriteContext(ctx)
 	defer cancel()
-	if err := h.cache.Set(setCtx, provider, channel, emotes); err != nil {
+	if err := h.cache.Set(setCtx, provider, cacheKey, emotes); err != nil {
 		h.logger.Warn("Failed to set cache",
 			zap.String("provider", provider),
-			zap.String("channel", channel),
+			zap.String("key", cacheKey),
 			zap.Error(err))
 	}
 
@@ -448,61 +456,62 @@ func (h *EmoteHandler) fetchWithCacheAndUser(ctx context.Context, client EmoteCl
 		return h.fetchWithCache(ctx, client, provider, lookupChannel)
 	}
 
+	if userID != "" && seventvSetID == "" {
+		return h.fetchChannelPlusUser(ctx, combinedClient, provider, channel, platform, userID, twitchChannel)
+	}
+
 	// Build cache key that includes all parameters that vary the response
 	cacheKey := fmt.Sprintf("%s:%s:%s:%s", channel, userID, twitchChannel, seventvSetID)
+	return h.fetchCached(ctx, provider, cacheKey, func() ([]models.Emote, error) {
+		return combinedClient.FetchCombinedEmotes(ctx, channel, platform, userID, twitchChannel, seventvSetID)
+	})
+}
 
-	// Try cache first
-	emotes, err := h.cache.Get(ctx, provider, cacheKey)
-	if err == nil {
-		h.logger.Debug("Cache hit (with user)",
-			zap.String("provider", provider),
-			zap.String("channel", channel),
-			zap.String("user_id", userID),
-			zap.Int("count", len(emotes)))
-		return emotes, nil
-	}
+// fetchChannelPlusUser answers a chatter's request as the channel's set plus the
+// chatter's own, fetched in parallel. The channel half comes from the same cache
+// entry a request without a user id reads, so a new chatter costs one 7TV user
+// lookup instead of re-fetching the channel set, its emote set and the globals
+// from 7TV in sequence (FetchCombinedEmotes): that chain put 1-3s on the first
+// message of every chatter.
+func (h *EmoteHandler) fetchChannelPlusUser(ctx context.Context, client CombinedEmoteClient, provider, channel, platform, userID, twitchChannel string) ([]models.Emote, error) {
+	var userEmotes []models.Emote
+	userDone := make(chan struct{})
+	go func() {
+		defer close(userDone)
+		var err error
+		userEmotes, err = h.fetchCached(ctx, provider, "user:"+platform+":"+userID, func() ([]models.Emote, error) {
+			return client.FetchUserEmotes(ctx, platform, userID)
+		})
+		// A failed lookup still serves the channel's emotes below and stays
+		// uncached, so the next request retries it. A cooldown skip is already
+		// announced once by startCooldown.
+		if err != nil && !errors.Is(err, clients.ErrRateLimited) {
+			h.logger.Warn("Failed to fetch user emotes, serving channel emotes only",
+				zap.String("provider", provider),
+				zap.String("platform", platform),
+				zap.String("user_id", userID),
+				zap.Error(err))
+		}
+	}()
 
-	// Cache miss - fetch from API
-	if !errors.Is(err, cache.ErrCacheMiss) {
-		h.logger.Warn("Cache error, fetching from API",
-			zap.String("provider", provider),
-			zap.String("channel", channel),
-			zap.String("user_id", userID),
-			zap.Error(err))
-	}
-
-	if h.providerInCooldown(provider) {
-		h.logger.Debug("Provider in rate-limit cooldown, skipping upstream fetch",
-			zap.String("provider", provider),
-			zap.String("channel", channel),
-			zap.String("user_id", userID))
-		return nil, &clients.RateLimitedError{Provider: provider}
-	}
-
-	h.logger.Debug("Cache miss, fetching combined emotes from API",
-		zap.String("provider", provider),
-		zap.String("channel", channel),
-		zap.String("user_id", userID))
-
-	emotes, err = combinedClient.FetchCombinedEmotes(ctx, channel, platform, userID, twitchChannel, seventvSetID)
+	channelEmotes, err := h.fetchWithCacheAndUser(ctx, client, provider, channel, platform, "", twitchChannel, "")
+	<-userDone
 	if err != nil {
-		h.handleFetchError(ctx, provider, cacheKey, err)
 		return nil, err
 	}
-	h.recordAPIResult(provider, nil)
 
-	// Store in cache (best effort - don't fail if cache set fails)
-	setCtx, cancel := cacheWriteContext(ctx)
-	defer cancel()
-	if err := h.cache.Set(setCtx, provider, cacheKey, emotes); err != nil {
-		h.logger.Warn("Failed to set cache",
-			zap.String("provider", provider),
-			zap.String("channel", channel),
-			zap.String("user_id", userID),
-			zap.Error(err))
+	// The chatter's own emote wins a code collision, as in FetchCombinedEmotes.
+	own := make(map[string]struct{}, len(userEmotes))
+	for _, emote := range userEmotes {
+		own[emote.Code] = struct{}{}
 	}
-
-	return emotes, nil
+	merged := make([]models.Emote, 0, len(channelEmotes)+len(userEmotes))
+	for _, emote := range channelEmotes {
+		if _, shadowed := own[emote.Code]; !shadowed {
+			merged = append(merged, emote)
+		}
+	}
+	return append(merged, userEmotes...), nil
 }
 
 // RegisterRoutes registers all emote routes

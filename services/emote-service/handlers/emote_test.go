@@ -571,3 +571,104 @@ func TestEmoteHandler_GetChannelEmotes_WithTwitchGlobalForNonTwitchPlatform(t *t
 		})
 	}
 }
+
+// mockCombinedClient is a 7TV-like client: the channel set (FetchEmotes), a
+// chatter's own set (FetchUserEmotes) and the all-in-one combined fetch.
+type mockCombinedClient struct {
+	mockEmoteClient
+	userEmotes    []models.Emote
+	userErr       error
+	userCalls     atomic.Int64
+	combinedCalls atomic.Int64
+}
+
+func (m *mockCombinedClient) FetchCombinedEmotes(ctx context.Context, channel, platform, userID, twitchChannel, seventvSetID string) ([]models.Emote, error) {
+	m.combinedCalls.Add(1)
+	return append(append([]models.Emote{}, m.emotes...), m.userEmotes...), m.err
+}
+
+func (m *mockCombinedClient) FetchUserEmotes(ctx context.Context, platform, userID string) ([]models.Emote, error) {
+	m.userCalls.Add(1)
+	return m.userEmotes, m.userErr
+}
+
+// A chatter's request must reuse the channel's cached 7TV set and look up only
+// the chatter's own set. Fetching the whole combined set from 7TV for every new
+// chatter chained four or five sequential 7TV calls (~1s each) into the first
+// message of each chatter (emote-service p99 2.4s, 2026-12-06).
+func TestEmoteHandler_UserRequestReusesCachedChannelSet(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	seventv := &mockCombinedClient{
+		mockEmoteClient: mockEmoteClient{
+			provider: "7tv",
+			emotes: []models.Emote{
+				{Code: "OMEGALUL", URL: "https://7tv.app/channel/1", Provider: "7tv"},
+				{Code: "Shared", URL: "https://7tv.app/channel/shared", Provider: "7tv"},
+			},
+		},
+		userEmotes: []models.Emote{
+			{Code: "MyOwn", URL: "https://7tv.app/user/1", Provider: "7tv"},
+			{Code: "Shared", URL: "https://7tv.app/user/shared", Provider: "7tv"},
+		},
+	}
+	handler := NewEmoteHandler(map[string]EmoteClient{"7tv": seventv}, newMockEmoteCache(), zaptest.NewLogger(t), nil)
+	router := gin.New()
+	handler.RegisterRoutes(router)
+
+	get := func(userID string) map[string]string {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/emotes/channel/xqc?platform=twitch&user_id="+userID, nil))
+		require.Equal(t, http.StatusOK, w.Code)
+		var resp models.EmoteResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		byCode := map[string]string{}
+		for _, e := range resp.Emotes {
+			_, dup := byCode[e.Code]
+			require.False(t, dup, "code %s returned twice", e.Code)
+			byCode[e.Code] = e.URL
+		}
+		return byCode
+	}
+
+	for _, user := range []string{"u1", "u2", "u3"} {
+		emotes := get(user)
+		assert.Equal(t, "https://7tv.app/channel/1", emotes["OMEGALUL"])
+		assert.Equal(t, "https://7tv.app/user/1", emotes["MyOwn"])
+		assert.Equal(t, "https://7tv.app/user/shared", emotes["Shared"], "the chatter's own emote wins a code collision")
+	}
+	// A repeat chatter is served from cache too.
+	get("u1")
+
+	assert.Equal(t, int64(1), seventv.fetchCalls.Load(), "channel set fetched once, then served from cache")
+	assert.Equal(t, int64(3), seventv.userCalls.Load(), "one user lookup per distinct chatter")
+	assert.Zero(t, seventv.combinedCalls.Load(), "no combined fetch for a plain chatter request")
+}
+
+// A failed user lookup still answers with the channel set, as the combined
+// fetch did, and is not cached so the next message retries it.
+func TestEmoteHandler_UserLookupFailureServesChannelSet(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	seventv := &mockCombinedClient{
+		mockEmoteClient: mockEmoteClient{
+			provider: "7tv",
+			emotes:   []models.Emote{{Code: "OMEGALUL", URL: "https://7tv.app/channel/1", Provider: "7tv"}},
+		},
+		userErr: errors.New("7tv: status code 500"),
+	}
+	handler := NewEmoteHandler(map[string]EmoteClient{"7tv": seventv}, newMockEmoteCache(), zaptest.NewLogger(t), nil)
+	router := gin.New()
+	handler.RegisterRoutes(router)
+
+	for i := 0; i < 2; i++ {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/emotes/channel/xqc?platform=twitch&user_id=u1", nil))
+		require.Equal(t, http.StatusOK, w.Code)
+		var resp models.EmoteResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		require.Len(t, resp.Emotes, 1)
+		assert.Equal(t, "OMEGALUL", resp.Emotes[0].Code)
+	}
+	assert.Equal(t, int64(2), seventv.userCalls.Load(), "a failed lookup is retried, not cached")
+}

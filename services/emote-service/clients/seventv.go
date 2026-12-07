@@ -51,6 +51,29 @@ type sevenTVUserResponse struct {
 	// /v3/emote-sets/{id} fetch must use.
 	EmoteSetID string           `json:"emote_set_id"`
 	EmoteSet   *sevenTVEmoteSet `json:"emote_set"`
+	// User lists every set the 7TV user owns, flags included.
+	User struct {
+		EmoteSets []struct {
+			ID    string `json:"id"`
+			Flags int    `json:"flags"`
+		} `json:"emote_sets"`
+	} `json:"user"`
+}
+
+// sevenTVEmoteSetFlagPersonal marks a user's personal emote set: the one 7TV
+// shows on that user's messages in every channel (a 7TV subscriber perk).
+const sevenTVEmoteSetFlagPersonal = 4
+
+// personalEmoteSetID returns the user's personal set, or "" when they have none.
+// Not EmoteSetID: that is the set active in the user's own channel, which 7TV
+// never shows on their messages anywhere else.
+func (r sevenTVUserResponse) personalEmoteSetID() string {
+	for _, set := range r.User.EmoteSets {
+		if set.Flags&sevenTVEmoteSetFlagPersonal != 0 {
+			return set.ID
+		}
+	}
+	return ""
 }
 
 type sevenTVEmoteSet struct {
@@ -302,8 +325,15 @@ func (c *SevenTVClient) FetchUserEmotes(ctx context.Context, platform, userID st
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
 
-	// Use a special marker for user emotes (will be used for cache key)
-	return c.resolveConnectionEmotes(ctx, apiResp, fmt.Sprintf("user:%s:%s", platform, userID))
+	setID := apiResp.personalEmoteSetID()
+	if setID == "" {
+		return []models.Emote{}, nil
+	}
+	emotes, err := c.fetchEmoteSetByID(ctx, setID, fmt.Sprintf("user:%s:%s", platform, userID))
+	if errors.Is(err, ErrNotFound) {
+		return []models.Emote{}, nil
+	}
+	return emotes, err
 }
 
 // fetchEmotesForPlatform fetches 7TV emotes with platform awareness.

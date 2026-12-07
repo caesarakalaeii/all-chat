@@ -143,6 +143,16 @@ func (m *mockEmoteCacheStore) DeletePattern(ctx context.Context, pattern string)
 	return nil
 }
 
+// waitForUserWrite waits for the per-user key to be read and then written,
+// which a chatter's first message now leaves to a background fetch.
+func (m *mockEmoteCacheStore) waitForUserWrite() bool {
+	return waitFor(func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.userCalls >= 2
+	})
+}
+
 func (m *mockEmoteCacheStore) setCallCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()

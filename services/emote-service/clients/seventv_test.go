@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -235,7 +236,7 @@ func TestSevenTVClient_FetchEmotes(t *testing.T) {
 			globalStatusCode:  http.StatusTooManyRequests,
 			wantErr:           true,
 			// The handler opens its cooldown via errors.Is, not the message.
-			wantErrIs:   ErrRateLimited,
+			wantErrIs:    ErrRateLimited,
 			twitchCalled: true,
 		},
 		{
@@ -487,31 +488,35 @@ func TestSevenTVClient_FetchEmotes_NullEmoteSet(t *testing.T) {
 	}
 }
 
-func TestSevenTVClient_FetchUserEmotes_NullEmoteSet(t *testing.T) {
+// A chatter's own emotes are their 7TV personal set (the PERSONAL flag, 4), not
+// emote_set_id: that is the set active in the chatter's own channel, up to 1000
+// emotes that 7TV never shows on their messages in other channels. Using it
+// turned ordinary words into emotes for anyone who runs a 7TV channel.
+func TestSevenTVClient_FetchUserEmotes_ReturnsPersonalSetNotChannelSet(t *testing.T) {
+	var channelSetFetched atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(r.URL.Path, "/v3/emote-sets/personal-set"):
-			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(`{
-				"id": "personal-set",
-				"name": "Personal Emotes",
-				"emotes": [{
-					"id": "emote-1",
-					"name": "myEmote",
-					"data": {"host": {"url": "//cdn.7tv.app/emote/emote-1", "files": [{"name": "1x.webp", "width": 28}]}}
-				}]
-			}`))
+			w.Write([]byte(`{"id": "personal-set", "name": "Personal Emotes", "flags": 4, "emotes": [{
+				"id": "emote-1", "name": "myEmote",
+				"data": {"host": {"url": "//cdn.7tv.app/emote/emote-1", "files": [{"name": "1x.webp", "width": 28}]}}
+			}]}`))
+		case strings.Contains(r.URL.Path, "/v3/emote-sets/channel-set"):
+			channelSetFetched.Store(true)
+			w.Write([]byte(`{"id": "channel-set", "name": "My Channel", "emotes": [{
+				"id": "emote-2", "name": "Clap",
+				"data": {"host": {"url": "//cdn.7tv.app/emote/emote-2", "files": [{"name": "1x.webp", "width": 28}]}}
+			}]}`))
 		case strings.Contains(r.URL.Path, "/v3/users/twitch/"):
-			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(`{"id": "123", "platform": "TWITCH", "emote_set_id": "personal-set", "emote_set": null}`))
+			w.Write([]byte(`{"id": "123", "platform": "TWITCH", "emote_set_id": "channel-set", "emote_set": null,
+				"user": {"emote_sets": [{"id": "channel-set", "flags": 0}, {"id": "personal-set", "flags": 4}]}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer server.Close()
 
-	logger := zaptest.NewLogger(t)
-	client := NewSevenTVClient(logger, &mockTwitchLookup{id: "123"}, &mockKickLookup{id: "0"})
+	client := NewSevenTVClient(zaptest.NewLogger(t), &mockTwitchLookup{id: "123"}, &mockKickLookup{id: "0"})
 	client.baseURL = server.URL
 
 	emotes, err := client.FetchUserEmotes(context.Background(), "twitch", "123")
@@ -519,6 +524,34 @@ func TestSevenTVClient_FetchUserEmotes_NullEmoteSet(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, emotes, 1)
 	assert.Equal(t, "myEmote", emotes[0].Code)
+	assert.False(t, channelSetFetched.Load(), "the chatter's channel set must not be fetched")
+}
+
+// Most chatters have no personal set (it needs a 7TV subscription): no emotes,
+// and no follow-up set fetch.
+func TestSevenTVClient_FetchUserEmotes_NoPersonalSet(t *testing.T) {
+	var setFetches atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/v3/emote-sets/"):
+			setFetches.Add(1)
+			w.Write([]byte(`{"id": "channel-set", "emotes": []}`))
+		case strings.Contains(r.URL.Path, "/v3/users/twitch/"):
+			w.Write([]byte(`{"id": "123", "emote_set_id": "channel-set", "user": {"emote_sets": [{"id": "channel-set", "flags": 0}]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	client := NewSevenTVClient(zaptest.NewLogger(t), &mockTwitchLookup{id: "123"}, &mockKickLookup{id: "0"})
+	client.baseURL = server.URL
+
+	emotes, err := client.FetchUserEmotes(context.Background(), "twitch", "123")
+
+	require.NoError(t, err)
+	assert.Empty(t, emotes)
+	assert.Zero(t, setFetches.Load())
 }
 
 func TestSevenTVClient_Provider(t *testing.T) {

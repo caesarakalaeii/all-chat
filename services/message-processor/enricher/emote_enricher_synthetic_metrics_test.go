@@ -250,6 +250,9 @@ func TestRealMessageUsesPerUserCacheKey(t *testing.T) {
 		if err := e.Enrich(context.Background(), msg); err != nil {
 			t.Fatalf("%s: Enrich returned error: %v", platform, err)
 		}
+		store.waitForUserWrite()
+		client.mu.Lock()
+		defer client.mu.Unlock()
 		if store.userCalls != 2 || client.lastUserID != "real-user" {
 			t.Errorf("%s: userCalls=%d lastUserID=%q, want 2 and %q", platform, store.userCalls, client.lastUserID, "real-user")
 		}
@@ -293,6 +296,9 @@ func TestUnresolvableChatterSharesChannelCacheKey(t *testing.T) {
 
 // A per-user entry must hold only what is actually per-user: the chatter's own
 // emotes. It used to hold the whole merged response (see splitPersonal).
+//
+// The first message is served the channel's set without waiting for the
+// chatter's own lookup, which fills the per-user entry in the background.
 func TestPerUserCacheEntryExcludesChannelEmotes(t *testing.T) {
 	channelEmotes := []cache.CachedEmote{
 		{Code: "KEKW", Provider: "7tv", URL: "https://example/kekw"},
@@ -320,12 +326,15 @@ func TestPerUserCacheEntryExcludesChannelEmotes(t *testing.T) {
 	if err := e.Enrich(context.Background(), msg); err != nil {
 		t.Fatalf("Enrich returned error: %v", err)
 	}
+	store.waitForUserWrite()
 
+	store.mu.Lock()
+	defer store.mu.Unlock()
 	if len(store.userSetData) != 1 || store.userSetData[0].Code != "MyPersonalEmote" {
 		t.Errorf("per-user entry stored %d emotes (%#v), want only the chatter's own", len(store.userSetData), store.userSetData)
 	}
-	if len(msg.Message.Emotes) != 2 {
-		t.Errorf("message must resolve both the channel and the personal emote, got %#v", msg.Message.Emotes)
+	if len(msg.Message.Emotes) != 1 || msg.Message.Emotes[0].Code != "KEKW" {
+		t.Errorf("first message must resolve the channel emote without waiting, got %#v", msg.Message.Emotes)
 	}
 }
 
@@ -357,7 +366,10 @@ func TestChatterWithNoPersonalEmotesGetsAnEmptyEntry(t *testing.T) {
 	if err := e.Enrich(context.Background(), msg); err != nil {
 		t.Fatalf("Enrich returned error: %v", err)
 	}
+	store.waitForUserWrite()
 
+	store.mu.Lock()
+	defer store.mu.Unlock()
 	if store.userCalls != 2 {
 		t.Errorf("per-user key was read and written %d times, want 2: the lookup must be recorded", store.userCalls)
 	}
@@ -434,7 +446,10 @@ func TestPerUserSplitSurvivesResponseSmallerThanChannelEntry(t *testing.T) {
 	if err := e.Enrich(context.Background(), msg); err != nil {
 		t.Fatalf("Enrich returned error: %v", err)
 	}
+	store.waitForUserWrite()
 
+	store.mu.Lock()
+	defer store.mu.Unlock()
 	if len(store.userSetData) != 0 {
 		t.Errorf("per-user entry stored %#v, want nothing: the response added no emote the channel lacks", store.userSetData)
 	}
