@@ -419,6 +419,13 @@ to a 60s cadence and giving up after 1h of fruitless polling. It is **not**
 leader-gated (only poller startup is), so every instance runs its own loop for a
 demanded channel — always reason per pod, never over a fleet-wide `sum()`.
 
+A parked channel resumes on a demand change, on Rediscover from the chat monitor,
+or when another platform of one of its overlays goes live: each pod holds one
+`platform:event:*` pattern subscription (twitch-eventsub-listener publishes there
+on `stream.online`). The same event makes a running loop retry at once and restarts
+its 1h clock. An overlay connected around the clock never changes demand, so
+without that event its channel would stay parked through the stream.
+
 **Concurrent loops per channel (invariant: ≤ 1 per instance):**
 ```promql
 max by (channel_id) (youtube_listener_discovery_loops_active{namespace="allchat"})
