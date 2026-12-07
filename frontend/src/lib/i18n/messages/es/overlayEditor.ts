@@ -822,7 +822,7 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
       'El tiempo mínimo que duran los créditos antes de volver a empezar (10-300 segundos). Si son demasiado largos para caber, se desplazan hasta el final y esperan primero la pausa.',
     restartDelayLabel: 'Pausa antes de reiniciar (segundos)',
     restartDelayHint:
-      'Cuánto tiempo se queda en pantalla el final de los créditos antes de volver a empezar (0-3600 segundos).',
+      'Cuánto tiempo se queda en pantalla el final de los créditos antes de volver a empezar (0-3600 segundos). Los créditos nunca vuelven a empezar antes de que termine la duración en pantalla: redúcela si una pausa corta no cambia nada.',
     opacityLabel: 'Opacidad del fondo (0-1)',
     opacityHint:
       'Con los clips activados, esto solo oscurece el clip que hay detrás de los créditos, como mucho a la mitad de su brillo, para que el clip siempre se vea.',
