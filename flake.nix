@@ -268,9 +268,10 @@
       #     per `nix path-info -S` against cache.nixos.org) -- which does not
       #     belong in a shell every agent enters. Run those gates in CI.
       #   * frontend eslint (`npm run lint`) and prettier: the repo's own
-      #     frontend-quality.yml is `workflow_dispatch`-only. `dev-lint`
-      #     therefore gates on the a11y ESLint config instead, whose job
-      #     ("A11y lint + token contrast") IS in main's required status checks.
+      #     frontend-quality.yml now runs these on pull_request (its `static`
+      #     job, wired via the same skip shim as frontend-a11y.yml), and
+      #     `dev-lint`'s lint leg runs the full repo-wide ESLint next to the
+      #     a11y config below.
       #   * marketing/, scripts/ and the root package.json. They are tracked
       #     Node projects, but no workflow names them either -- the Node legs
       #     below cover exactly the four projects in security-scan.yml's
@@ -465,8 +466,11 @@
               # eslint.a11y.suppressions.json, so it is expected to be green.
               # (The job reaches eslint through npx; this runs the same pinned
               # binary directly.)
-              # The repo's other frontend lint gates are not wired in (see the
-              # note in block 4).
+              # After it, the full repo-wide ESLint from `npm run lint`, the
+              # same gate as the `static` job in
+              # .github/workflows/frontend-quality.yml (max-warnings 0), which
+              # now runs on pull_request. Reached through the same node_bin
+              # helper, so it runs whenever the pinned eslint exists.
               if node_bin frontend eslint; then
                 printf '==> eslint (a11y) frontend\n'
                 ( cd "$REPO_ROOT/frontend" \
@@ -474,6 +478,11 @@
                     -c eslint.a11y.config.mjs \
                     --suppressions-location eslint.a11y.suppressions.json \
                     'src/**/*.tsx' ) \
+                  || note_failure frontend
+                printf '==> eslint (full) frontend\n'
+                ( cd "$REPO_ROOT/frontend" \
+                  && "$REPO_ROOT/frontend/node_modules/.bin/eslint" . \
+                    --max-warnings 0 ) \
                   || note_failure frontend
               fi
               ${devReport}

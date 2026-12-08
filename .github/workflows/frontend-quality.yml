@@ -2,16 +2,43 @@ name: Frontend Quality Gates
 
 on:
   pull_request:
-    branches: [main]
-    paths: ['frontend/**']
   push:
     branches: [main]
-    paths: ['frontend/**']
   workflow_dispatch:
 
 jobs:
-  quality:
+  # Skip shim, copied from frontend-a11y.yml: a top-level `paths:` filter skips
+  # the workflow entirely on backend-only PRs, so its required contexts never
+  # report and the PR sits permanently "Expected" (blocked) — see ADR-0033 /
+  # PR #577. Triggering on every PR and gating each job with a paths-filter
+  # gives present-but-skipped instead, which branch protection treats as
+  # passing.
+  changes:
     runs-on: ubuntu-latest
+    # Observed ~15-30s. Only a checkout plus a paths-filter.
+    timeout-minutes: 10
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            frontend:
+              - 'frontend/**'
+              - '.github/workflows/frontend-quality.yml'
+
+  # The fast static gates, run on every frontend-touching PR.
+  static:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    # Three static checks, each observed ~1-2 min on CI hardware.
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: frontend
@@ -36,6 +63,30 @@ jobs:
 
       - name: TypeScript check
         run: npx tsc --noEmit
+
+  # Everything heavier stays manual-only. The build alone costs minutes, and a
+  # future Chromatic step would need secrets.CHROMATIC_PROJECT_TOKEN — a
+  # missing secret would fail every PR, so nothing here may run on
+  # pull_request.
+  quality:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
 
       - name: Build
         run: npm run build
