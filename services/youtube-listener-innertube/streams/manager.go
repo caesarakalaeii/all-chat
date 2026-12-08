@@ -767,8 +767,8 @@ func (m *Manager) hasDiscoveryGivenUp(channelID string) bool {
 // on any overlay showing the channel wakes it, not just the one discovery ran for.
 func (m *Manager) updateParkedOverlays(channelID string, overlayIDs []string) bool {
 	m.gaveUpMu.Lock()
-	defer m.gaveUpMu.Unlock()
 	if _, parked := m.gaveUpDiscovery[channelID]; !parked {
+		m.gaveUpMu.Unlock()
 		return false
 	}
 	overlays := make(map[string]struct{}, len(overlayIDs))
@@ -776,6 +776,12 @@ func (m *Manager) updateParkedOverlays(channelID string, overlayIDs []string) bo
 		overlays[id] = struct{}{}
 	}
 	m.gaveUpDiscovery[channelID] = overlays
+	m.gaveUpMu.Unlock()
+
+	// The channel is already past its give-up window, so keeping the expired
+	// deadline would leave a resumed discovery with none: giveUpDiscovery would
+	// fire on the first attempt. Clear it so the resync starts a fresh window.
+	m.clearDiscoveryDeadline(channelID)
 	return true
 }
 
@@ -813,13 +819,21 @@ func (m *Manager) clearGaveUpForDemandChanges(prev, demanded map[string]bool) {
 // never produces the demand change that would otherwise resume discovery.
 func (m *Manager) resumeParkedForOverlay(overlayID string) []string {
 	m.gaveUpMu.Lock()
-	defer m.gaveUpMu.Unlock()
 	var resumed []string
 	for ch, overlays := range m.gaveUpDiscovery {
 		if _, ok := overlays[overlayID]; ok {
 			delete(m.gaveUpDiscovery, ch)
 			resumed = append(resumed, ch)
 		}
+	}
+	m.gaveUpMu.Unlock()
+
+	// A resumed discovery is the explicit refresh the give-up cap waits for, so
+	// it starts a fresh window rather than inheriting the one that ran out
+	// before the park. Same treatment clearGaveUpForDemandChanges gives a
+	// demand-change refresh; it takes m.mu, hence outside gaveUpMu.
+	for _, ch := range resumed {
+		m.clearDiscoveryDeadline(ch)
 	}
 	return resumed
 }

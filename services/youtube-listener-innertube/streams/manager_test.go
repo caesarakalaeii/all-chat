@@ -924,6 +924,43 @@ func TestSyncSources_RestartedDiscoveryKeepsGiveUpDeadline(t *testing.T) {
 		"a restart must not reset the give-up deadline, or the 1h cap never elapses")
 }
 
+// A channel resumed from a parked give-up must get a fresh give-up window, not
+// inherit the one that already expired. resumeParkedForOverlay and
+// updateParkedOverlays both clear the inherited deadline when they un-park a
+// channel; without that, giveUpDiscovery fires on the first attempt after the
+// resume and the channel parks again immediately, so a streamer who went live
+// just after the hour mark gets no YouTube chat at all.
+func TestDiscoveryLoop_ResumedDiscoveryGetsFreshGiveUpDeadline(t *testing.T) {
+	const channelID = "UCresumed"
+	sm, smClient := newFakeSourceManager(t)
+	m, _ := newPinTestManager(t, smClient)
+	ctx := context.Background()
+
+	sm.set(&sourcemanager.ActiveSource{ID: "a", OverlayID: "overlay-1", ChannelID: channelID, IsActive: true})
+	m.syncSources(ctx)
+	require.NotNil(t, discoveryStateFor(m, channelID))
+
+	// Discovery has already burned its whole hour when the park happens.
+	staleStart := time.Now().Add(-2 * maxDiscoveryDuration)
+	m.mu.Lock()
+	m.discoverySince[channelID] = staleStart
+	m.mu.Unlock()
+
+	// Park it, the way giveUpDiscovery does once the hour is out.
+	m.markDiscoveryGaveUp(channelID, "overlay-1")
+
+	// A cross-platform go-live un-parks the channel and must leave it with a
+	// fresh window rather than the expired one.
+	resumed := m.resumeParkedForOverlay("overlay-1")
+	assert.Contains(t, resumed, channelID, "the parked channel must resume on its overlay's go-live")
+
+	m.mu.RLock()
+	_, deadlineSet := m.discoverySince[channelID]
+	m.mu.RUnlock()
+	assert.False(t, deadlineSet,
+		"a resumed discovery must not keep the expired give-up deadline, or it parks again on the first attempt")
+}
+
 func TestSyncSources_MixedPinsStable(t *testing.T) {
 	sm, smClient := newFakeSourceManager(t)
 	m, fake := newPinTestManager(t, smClient)
