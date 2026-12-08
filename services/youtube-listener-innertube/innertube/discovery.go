@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,6 +30,16 @@ import (
 
 	"go.uber.org/zap"
 )
+
+// ErrStreamEnded reports that a video has no live chat to poll and never will
+// again: the /next API returned no continuation, or returned one marked isReplay.
+//
+// Callers need this separated from every other GetInitialContinuation failure
+// because it is the only permanent one. A 429 or a network blip means try again;
+// an ended stream means stop asking. Conflating the two is what produced the
+// AllChatYouTubeDiscoveryRetryStorm incident, where a pinned video that had ended
+// was re-probed on every discovery attempt forever.
+var ErrStreamEnded = errors.New("stream has ended: no live chat continuation")
 
 // Stream selection strategy constants
 const (
@@ -660,7 +671,7 @@ func (d *Discovery) GetInitialContinuation(ctx context.Context, videoID, channel
 	// NOT usable directly (get_live_chat rejects it with HTTP 400).
 	nativeToken := extractContinuationFromNextAPI(nextData)
 	if nativeToken == "" {
-		return "", "", fmt.Errorf("no live chat continuation found in next API for video %s (stream may have ended)", videoID)
+		return "", "", fmt.Errorf("video %s: %w", videoID, ErrStreamEnded)
 	}
 	token := forceChatTypeAll(nativeToken)
 

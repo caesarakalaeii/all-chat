@@ -333,6 +333,11 @@ func isStreamEnded(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, innertube.ErrStreamEnded) {
+		return true
+	}
+	// The substring arm stays for errors that never pass through
+	// GetInitialContinuation and so carry no sentinel to match.
 	s := err.Error()
 	return strings.Contains(s, "stream may have ended") ||
 		strings.Contains(s, "isReplay") ||
@@ -425,4 +430,8 @@ var errStreamEnded = streamEndedError{}
 
 type streamEndedError struct{}
 
-func (streamEndedError) Error() string { return "canary poller exited: stream may have ended" }
+func (streamEndedError) Error() string { return "canary poller exited: stream has ended" }
+
+// Unwrap lets isStreamEnded recognise this through errors.Is, the same way it
+// recognises a real /next failure.
+func (streamEndedError) Unwrap() error { return innertube.ErrStreamEnded }
