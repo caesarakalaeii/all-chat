@@ -481,6 +481,8 @@ export const marketing = {
     moderatorsTitle: 'Let your moderators help',
     moderatorsBody:
       'Hand the monitor view to the moderators you already trust. They act with their own platform accounts, so Twitch, YouTube and Kick check their moderator role on every action — and they never need a plan of their own.',
+    streamInfoTitle: 'Stream info editing',
+    streamInfoBody: "Change your stream's title and category straight from the monitor view. Full title and category on Twitch and Kick; on YouTube the title and description of the live broadcast. Grant it per moderator under Moderators.",
     ttsTitle: 'ElevenLabs text-to-speech',
     ttsBody:
       'Read chat aloud with high-quality ElevenLabs voices, with full control over priority and pronunciation.',

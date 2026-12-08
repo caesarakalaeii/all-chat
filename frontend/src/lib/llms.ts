@@ -181,7 +181,7 @@ Commands are under Commands in the top bar. A command answers to a !name or to a
 
 ## Moderation
 
-Moderation runs from the chat monitor and is a premium feature. Twitch, Kick and Discord support delete, timeout, ban and unban. YouTube supports timeout and ban. TikTok has no moderation API. A streamer can invite delegated moderators, who act with their own platform accounts, so Twitch, YouTube and Kick check their moderator role on every action. On Discord the All-Chat bot acts, after checking that the moderator's own Discord roles allow the action.
+Moderation runs from the chat monitor and is a premium feature. Twitch, Kick and Discord support delete, timeout, ban and unban. YouTube supports timeout and ban. TikTok has no moderation API. Stream info editing is also premium: the monitor view can change the stream's title and category while live. Twitch and Kick support title and category; YouTube supports the title and description of the live broadcast, with no game category there. A delegated moderator can edit stream info only when the streamer grants it per moderator. A streamer can invite delegated moderators, who act with their own platform accounts, so Twitch, YouTube and Kick check their moderator role on every action. On Discord the All-Chat bot acts, after checking that the moderator's own Discord roles allow the action.
 
 ## Polls, predictions and viewer points
 

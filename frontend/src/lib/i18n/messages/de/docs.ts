@@ -259,6 +259,8 @@ export const docs: LocaleNamespace<'docs'> = {
     moderationEnable:
       'Beim ersten Mal nutze {enable}, um die Zusatzberechtigungen zu erteilen (bei Discord lädst du den Bot neu ein). Moderation über dein Overlay ist eine {premium}-Funktion.',
     moderationEnableEmphasis: 'Moderation & Chat-Senden aktivieren',
+    streamInfoBody: 'Ändere Titel und Kategorie deines Streams direkt in der Monitor-Ansicht mit {streamInfo}. Twitch und Kick unterstützen Titel und Kategorie; YouTube den Titel und die Beschreibung des Live-Streams, ohne Spielkategorie. Das Bearbeiten ist eine {premium}-Funktion, und eine delegierte Moderatorin kann es nur, wenn die Streamerin es pro Moderatorin unter {moderators} erlaubt.',
+    streamInfoEmphasis: 'Stream-Infos',
     engagementHeading: 'Umfragen, Vorhersagen & Punkte',
     engagementIntro:
       'All-Chat hat eigene {polls}, {predictions} und {points}, die über jede verbundene Plattform hinweg funktionieren, nicht nur Twitch.',

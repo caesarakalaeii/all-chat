@@ -109,6 +109,8 @@ export const onboarding: LocaleNamespace<'onboarding'> = {
     flairsTitle: 'Zuschauer-Flairs',
     flairsBody:
       'Premium-Kosmetik für Chatter, zum Beispiel animierte Namensverläufe, unter Flairs in der Navigation.',
+    streamInfoTitle: 'Stream-Infos bearbeiten',
+    streamInfoBody: 'Ändere Titel und Kategorie deines Streams direkt in der Monitor-Ansicht, auf Twitch und Kick; auf YouTube den Titel (und die Beschreibung). Eine vertrauenswürdige Moderatorin kann das unter Moderators übernehmen. (Premium)',
     streamDeckTitle: 'Stream-Deck-Tasten',
     streamDeckBody:
       'Steuere Umfragen, Vorhersagen und vorbereitete Nachrichten über eine physische Taste. Kopple ein Stream Deck oder StreamController unter Gekoppelte Geräte – ohne etwas zu kopieren oder einzufügen. Eine Umfrage oder Vorhersage zu starten bleibt Premium.',
