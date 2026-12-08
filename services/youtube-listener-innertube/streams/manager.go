@@ -690,6 +690,12 @@ func (m *Manager) acceptBackoffReset(state *DiscoveryState) {
 
 	state.Attempts = 0
 	state.LastBackoffReset = time.Now()
+	// The accepted reset also refreshes the give-up clock, keeping the behaviour
+	// the cross-platform feature has always had: a go-live on another platform
+	// restarts the full 1h window, because it is a strong signal the streamer is
+	// about to be live on YouTube too. Only the backoff ladder is what the reset
+	// storm exploited, and only its rewind is gated by minBackoffResetInterval.
+	state.StartedAt = time.Now()
 	m.logger.Info("Backoff reset by cross-platform event, retrying discovery immediately",
 		zap.String("channel_id", state.ChannelID),
 		zap.String("overlay_id", state.OverlayID),

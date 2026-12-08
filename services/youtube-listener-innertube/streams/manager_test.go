@@ -580,6 +580,46 @@ func TestManager_AcceptBackoffReset_ReachesBackoffCapUnderSustainedStorm(t *test
 		"a sustained reset storm must still let backoff climb to its 60s cap")
 }
 
+// An accepted cross-platform reset refreshes the give-up clock: a go-live on
+// another platform restarts the full 1h window, which is the behaviour the
+// cross-platform feature has always had (#1358). Only the backoff ladder's
+// rewind is gated by minBackoffResetInterval; the give-up cap must stay
+// reachable through repeated accepted resets, hence the fresh StartedAt.
+func TestManager_AcceptBackoffReset_AcceptedResetRefreshesGiveUpClock(t *testing.T) {
+	manager := &Manager{logger: zap.NewNop()}
+
+	oldStart := time.Now().Add(-55 * time.Minute)
+	state := &DiscoveryState{ChannelID: "UCclock", StartedAt: oldStart}
+
+	manager.acceptBackoffReset(state)
+
+	assert.False(t, state.StartedAt.Equal(oldStart))
+	assert.WithinDuration(t, time.Now(), state.StartedAt, time.Minute,
+		"an accepted reset must restart the give-up window")
+}
+
+// A rejected reset (inside minBackoffResetInterval) touches neither the backoff
+// ladder nor the give-up clock: the loop retries immediately but stays on the
+// same ladder step and keeps its remaining window.
+func TestManager_AcceptBackoffReset_RejectedResetTouchesNeither(t *testing.T) {
+	manager := &Manager{logger: zap.NewNop()}
+
+	oldStart := time.Now().Add(-55 * time.Minute)
+	state := &DiscoveryState{
+		ChannelID:        "UCrejected",
+		Attempts:         12,
+		StartedAt:        oldStart,
+		LastBackoffReset: time.Now(),
+	}
+
+	manager.acceptBackoffReset(state)
+
+	assert.Equal(t, 12, state.Attempts,
+		"a rejected reset must leave the attempt counter alone")
+	assert.True(t, state.StartedAt.Equal(oldStart),
+		"a rejected reset must leave the give-up clock alone")
+}
+
 // TestManager_DiscoveryLoop_ExitsWhenReservationLost covers the orphan case:
 // a loop that no longer owns its channel is unreachable by reconcileDemand (that
 // only cancels states still in m.discovering), so the loop must notice and stop
