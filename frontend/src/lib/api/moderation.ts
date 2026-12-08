@@ -419,9 +419,7 @@ export const moderationApi = {
    */
   getChannelInfo(overlayId: string, platform: string, channelId: string): Promise<ChannelInfo> {
     const q = new URLSearchParams({ platform, channel_id: channelId })
-    return apiClient.get<ChannelInfo>(
-      `/api/v1/moderation/overlays/${overlayId}/channel-info?${q}`
-    )
+    return apiClient.get<ChannelInfo>(`/api/v1/moderation/overlays/${overlayId}/channel-info?${q}`)
   },
 
   /**

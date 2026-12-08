@@ -263,7 +263,8 @@ export const docs: LocaleNamespace<'docs'> = {
     moderationEnable:
       'La première fois, utilisez {enable} pour accorder les autorisations supplémentaires (pour Discord, vous réinvitez le bot). Modérer depuis votre overlay est une fonctionnalité {premium}.',
     moderationEnableEmphasis: "Activer la modération et l'envoi de messages",
-    streamInfoBody: "Modifie le titre et la catégorie de ton stream depuis la vue moniteur avec {streamInfo}. Twitch et Kick prennent en charge le titre et la catégorie ; YouTube le titre et la description du direct, sans catégorie de jeu. La modification est une fonctionnalité {premium}, et une modératrice déléguée ne peut le faire que si la streameuse l'accorde par modératrice dans {moderators}.",
+    streamInfoBody:
+      "Modifie le titre et la catégorie de ton stream depuis la vue moniteur avec {streamInfo}. Twitch et Kick prennent en charge le titre et la catégorie ; YouTube le titre et la description du direct, sans catégorie de jeu. La modification est une fonctionnalité {premium}, et une modératrice déléguée ne peut le faire que si la streameuse l'accorde par modératrice dans {moderators}.",
     streamInfoEmphasis: 'Infos du stream',
     engagementHeading: 'Sondages, prédictions et points',
     engagementIntro:

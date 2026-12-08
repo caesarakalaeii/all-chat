@@ -65,7 +65,8 @@ export const moderation: LocaleNamespace<'moderation'> = {
     channelInfoChangeFailed: 'Impossible de modifier la permission infos du stream pour {name}.',
     channelInfoToggleLabel: 'Modification des infos du stream pour {name}',
     channelInfoLabel: 'Peut modifier les infos du stream (titre, catégorie)',
-    channelInfoNote: 'Les modifications sont faites avec le compte de plateforme de ton stream, en ton nom.',
+    channelInfoNote:
+      'Les modifications sont faites avec le compte de plateforme de ton stream, en ton nom.',
     removeButton: 'Retirer',
     removeLabel: 'Retirer {name}',
     forAccount: 'pour {account}',

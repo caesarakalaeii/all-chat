@@ -104,12 +104,7 @@ interface StreamInfoEditorProps {
   onEnable: (platform: string) => void
 }
 
-export function StreamInfoEditor({
-  overlayId,
-  sources,
-  isOwner,
-  onEnable,
-}: StreamInfoEditorProps) {
+export function StreamInfoEditor({ overlayId, sources, isOwner, onEnable }: StreamInfoEditorProps) {
   const t = useTranslations()
   const [open, setOpen] = useState(false)
 
@@ -129,7 +124,10 @@ export function StreamInfoEditor({
       >
         {t('viewerOverlay.monitor.streamInfoTitle')}
         <ChevronDown
-          className={cn('h-4 w-4 shrink-0 text-text-dim transition-transform', open && 'rotate-180')}
+          className={cn(
+            'h-4 w-4 shrink-0 text-text-dim transition-transform',
+            open && 'rotate-180'
+          )}
         />
       </button>
       <p id="stream-info-heading" className="sr-only">
@@ -167,7 +165,9 @@ function StreamInfoRow({ overlayId, source, isOwner, onEnable }: StreamInfoRowPr
     // The owner instead gets the enable action, which clears it via re-consent.
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-dim">
-        <span>{t('viewerOverlay.monitor.streamInfoNotEnabled', { platform: source.platform })}</span>
+        <span>
+          {t('viewerOverlay.monitor.streamInfoNotEnabled', { platform: source.platform })}
+        </span>
         {isOwner && (
           <Button
             type="button"
@@ -298,7 +298,9 @@ function StreamInfoForm({ overlayId, source }: StreamInfoFormProps) {
           placeholder={t('viewerOverlay.monitor.streamInfoTitlePlaceholder')}
         />
         <Button type="submit" variant="outline" size="sm" disabled={loading || saving}>
-          {saving ? t('viewerOverlay.monitor.streamInfoSaving') : t('viewerOverlay.monitor.streamInfoSave')}
+          {saving
+            ? t('viewerOverlay.monitor.streamInfoSaving')
+            : t('viewerOverlay.monitor.streamInfoSave')}
         </Button>
       </div>
 
@@ -336,7 +338,9 @@ function StreamInfoForm({ overlayId, source }: StreamInfoFormProps) {
             disabled={loading || saving}
             onClick={() => void submitDescription()}
           >
-            {saving ? t('viewerOverlay.monitor.streamInfoSaving') : t('viewerOverlay.monitor.streamInfoSave')}
+            {saving
+              ? t('viewerOverlay.monitor.streamInfoSaving')
+              : t('viewerOverlay.monitor.streamInfoSave')}
           </Button>
         </div>
       )}
@@ -425,7 +429,6 @@ function CategoryField({
         />
         {results.length > 0 && (
           <ul
-            role="listbox"
             aria-label={t('viewerOverlay.monitor.streamInfoCategoryLabel')}
             className="absolute z-10 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border border-border bg-surface shadow-sm"
           >
@@ -433,8 +436,7 @@ function CategoryField({
               <li key={r.id}>
                 <button
                   type="button"
-                  role="option"
-                  aria-selected={applicableId === r.id}
+                  aria-current={applicableId === r.id ? 'true' : undefined}
                   className="block w-full truncate px-2 py-1.5 text-left text-xs text-text transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none"
                   onClick={() => {
                     setPickedId(r.id)

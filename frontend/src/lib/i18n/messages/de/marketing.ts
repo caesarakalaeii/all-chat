@@ -437,7 +437,8 @@ export const marketing: LocaleNamespace<'marketing'> = {
     moderatorsBody:
       'Übergib die Monitor-Ansicht den Moderatoren, denen du schon vertraust. Sie handeln mit ihren eigenen Plattform-Konten, sodass Twitch, YouTube und Kick ihre Moderator-Rolle bei jeder Aktion prüfen — und sie brauchen keinen eigenen Plan.',
     streamInfoTitle: 'Stream-Infos bearbeiten',
-    streamInfoBody: 'Ändere Titel und Kategorie deines Streams direkt in der Monitor-Ansicht. Titel und Kategorie komplett auf Twitch und Kick; auf YouTube Titel und Beschreibung des Live-Streams. Pro Moderatorin unter Moderators vergeben.',
+    streamInfoBody:
+      'Ändere Titel und Kategorie deines Streams direkt in der Monitor-Ansicht. Titel und Kategorie komplett auf Twitch und Kick; auf YouTube Titel und Beschreibung des Live-Streams. Pro Moderatorin unter Moderators vergeben.',
     ttsTitle: 'ElevenLabs Text-to-Speech',
     ttsBody:
       'Lies den Chat laut vor, mit hochwertigen ElevenLabs-Stimmen und voller Kontrolle über Priorität und Aussprache.',

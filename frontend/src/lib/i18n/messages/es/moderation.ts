@@ -64,7 +64,8 @@ export const moderation: LocaleNamespace<'moderation'> = {
     channelInfoChangeFailed: 'No se pudo cambiar el permiso de datos del directo de {name}.',
     channelInfoToggleLabel: 'Edición de datos del directo de {name}',
     channelInfoLabel: 'Puede editar los datos del directo (título, categoría)',
-    channelInfoNote: 'Los cambios se hacen con la cuenta de plataforma de tu directo, en tu nombre.',
+    channelInfoNote:
+      'Los cambios se hacen con la cuenta de plataforma de tu directo, en tu nombre.',
     removeButton: 'Eliminar',
     removeLabel: 'Eliminar a {name}',
     forAccount: 'para {account}',
