@@ -76,6 +76,7 @@ func (r *Repository) ListDelegationsFor(ctx context.Context, moderatorUserID str
 		       m.actions,
 		       COALESCE(m.channel_info, FALSE),
 		       m.accepted_at,
+		       m.last_action_at
 		FROM overlay_moderators m
 		JOIN overlays o ON o.id = m.overlay_id
 		JOIN users u    ON u.id = o.user_id

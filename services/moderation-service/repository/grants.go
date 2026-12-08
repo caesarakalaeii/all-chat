@@ -427,6 +427,7 @@ func scanInvite(row pgx.Row) (InviteDetails, string, error) {
 		&d.ID, &d.OverlayID, &d.ModeratorUserID, &d.Status, &d.Actions,
 		&d.InviteeLabel, &d.ModeratorDisplayName, &d.ExpectedPlatform, &d.ExpectedPlatformUserID,
 		&d.CreatedAt, &d.AcceptedAt, &d.InviteExpiresAt, &d.SuspendedAt, &d.LastActionAt,
+		&d.ChannelInfo,
 		&d.OverlayName, &d.OwnerDisplayName, &ownerUserID,
 	)
 	return d, ownerUserID, err
