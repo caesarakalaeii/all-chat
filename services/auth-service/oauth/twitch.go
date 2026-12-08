@@ -131,7 +131,9 @@ var twitchModerationScopesByAction = map[string][]string{
 	// say when one starts. Owner-only like "engagement": it is a scope on the requester's
 	// own channel.
 	"ads": {"channel:read:ads"},
-
+	// "channel_info" is the owner re-consent for editing the stream's title/category/language
+	// (ADR-0095). Owner-credential: only the broadcaster can manage their own broadcast.
+	"channel_info": {"channel:manage:broadcast"},
 	// The eight moderator:read:* scopes are what channel.moderate v2 requires; Twitch
 	// accepts the corresponding moderator:manage:* as a superset for some of them, but we
 	// request the narrow read form. The order is the order the consent screen shows.
