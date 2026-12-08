@@ -380,14 +380,14 @@ func TestManager_OnOverlayDisconnected_StopsPoller(t *testing.T) {
 func TestManager_DiscoveryGiveUp_RefreshOnDemandChange(t *testing.T) {
 	manager := &Manager{
 		logger:          zap.NewNop(),
-		gaveUpDiscovery: make(map[string]bool),
+		gaveUpDiscovery: make(map[string]map[string]struct{}),
 	}
 
 	const parked = "UCparked"
 	const reconnected = "UCreconnected"
 
-	manager.markDiscoveryGaveUp(parked)
-	manager.markDiscoveryGaveUp(reconnected)
+	manager.markDiscoveryGaveUp(parked, "overlay-1")
+	manager.markDiscoveryGaveUp(reconnected, "overlay-2")
 	assert.True(t, manager.hasDiscoveryGivenUp(parked))
 	assert.True(t, manager.hasDiscoveryGivenUp(reconnected))
 
@@ -408,6 +408,54 @@ func TestManager_DiscoveryGiveUp_RefreshOnDemandChange(t *testing.T) {
 	manager.clearGaveUpForDemandChanges(map[string]bool{}, map[string]bool{parked: true})
 	assert.False(t, manager.hasDiscoveryGivenUp(parked),
 		"re-asserted demand clears the give-up marker so discovery can resume")
+}
+
+// TestPlatformEvent_ResumesParkedChannel reproduces a streamer whose OBS overlay
+// stays connected all day: YouTube discovery parks after an hour, and when they
+// go live on Twitch and YouTube together the channel must resume, not wait for a
+// demand change that never comes. Only channels parked on that overlay resume,
+// including one whose discovery ran for another overlay showing the channel.
+func TestPlatformEvent_ResumesParkedChannel(t *testing.T) {
+	const (
+		streamer = "UCstreamer"
+		other    = "UCother"
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sm, smClient := newFakeSourceManager(t)
+	m, fake := newPinTestManager(t, smClient)
+	sm.set(
+		&sourcemanager.ActiveSource{ID: "a", OverlayID: "overlay-a", ChannelID: streamer, IsActive: true},
+		&sourcemanager.ActiveSource{ID: "b", OverlayID: "overlay-b", ChannelID: streamer, IsActive: true},
+		&sourcemanager.ActiveSource{ID: "c", OverlayID: "overlay-c", ChannelID: other, IsActive: true},
+	)
+	m.markDiscoveryGaveUp(streamer, "overlay-a")
+	m.markDiscoveryGaveUp(other, "overlay-c")
+
+	// The periodic sync leaves both parked and learns every overlay of each.
+	m.syncSources(ctx)
+	require.Nil(t, discoveryStateFor(m, streamer))
+	require.Empty(t, fake.Calls(), "a parked channel must not be scraped")
+
+	m.wg.Add(1)
+	go m.platformEventLoop(ctx)
+
+	fake.mu.Lock()
+	fake.liveVideo = "liveVid01"
+	fake.mu.Unlock()
+
+	// Twitch goes live on overlay-b, not the overlay the parked discovery ran for.
+	payload := `{"platform":"twitch","channel":"streamer","event":"stream.online"}`
+	require.Eventually(t, func() bool {
+		n, err := m.redisClient.Publish(ctx, "platform:event:overlay-b", payload).Result()
+		return err == nil && n > 0
+	}, 2*time.Second, 10*time.Millisecond, "event loop never subscribed")
+
+	require.Eventually(t, func() bool {
+		return slices.Equal(polledVideos(m, streamer), []string{"liveVid01"})
+	}, 2*time.Second, 10*time.Millisecond, "the go-live must resume discovery and start the poller")
+	assert.True(t, m.hasDiscoveryGivenUp(other), "a channel parked on another overlay stays parked")
 }
 
 // TestManager_CleanupDiscoveryState_KeepsNewerReservation reproduces the loop leak
@@ -503,7 +551,7 @@ func TestManager_DiscoveryLoop_ExitsWhenReservationLost(t *testing.T) {
 	assert.Same(t, owner, manager.discovering[channelID],
 		"the orphan must not touch the current owner's reservation")
 	assert.Error(t, ctx.Err(),
-		"the orphan must cancel its own context so its cross-platform subscriber shuts down")
+		"the orphan must cancel its own context")
 }
 
 // fakeStreamDiscovery records every call in order so the tests can assert the
@@ -621,10 +669,8 @@ func newFakeSourceManager(t *testing.T) (*fakeSourceManager, *sourcemanager.Clie
 func newPinTestManager(t *testing.T, smClient *sourcemanager.Client) (*Manager, *fakeStreamDiscovery) {
 	t.Helper()
 	server := miniredis.RunT(t)
-	// The client is deliberately never closed: a discovery that starts a poller
-	// keeps its cross-platform subscription for the process lifetime (see
-	// subscribeToPlatformEvents), and closing the client under that goroutine
-	// makes it read a nil message.
+	// The client is deliberately never closed: goroutines a test starts (pollers,
+	// the sync a resumed channel kicks off) can still be using it after cleanup.
 	rdb := redis.NewClient(&redis.Options{Addr: server.Addr()})
 
 	logger := zap.NewNop()

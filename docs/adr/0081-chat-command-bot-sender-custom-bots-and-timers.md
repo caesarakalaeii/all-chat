@@ -2,7 +2,7 @@
 
 **Date**: 2026-10-23
 **Status**: Accepted
-**Revised**: 2026-11-15 (released: `chat_commands` is open to everyone and `custom_chat_bot` is premium without early access)
+**Revised**: 2026-12-06 (Kick `broadcaster_user_id` is sent as a JSON number)
 **Deciders**: caesarakalaeii
 
 ## Context
@@ -44,7 +44,9 @@ custom bot too, so a Twitch bot row needs only the bot's user id. An undelivered
 returns 200 with `is_sent=false`, counted as `message_dropped` with Twitch's
 `drop_reason` logged. Kick: `POST /public/v1/chat` with `type: "bot"` and the streamer's
 token posts as the bot on our Kick app; a custom Kick bot posts with its own token as
-`type: "user"` into the streamer's `broadcaster_user_id`. YouTube is an ordinary Google
+`type: "user"` into the streamer's `broadcaster_user_id`, which Kick types as an integer:
+it goes out as a JSON number, and a stored id that is not numeric fails as
+`reauth_required` before anything is sent. YouTube is an ordinary Google
 account whose token inserts into the streamer's live chat; quota and premium rules are
 unchanged.
 

@@ -184,7 +184,7 @@ func setupAddSourceDB(t *testing.T) *pgxpool.Pool {
 			google_id VARCHAR(100) UNIQUE,
 			kick_id VARCHAR(255) UNIQUE,
 			auth_provider VARCHAR(20) NOT NULL DEFAULT 'twitch',
-			username VARCHAR(50) UNIQUE NOT NULL,
+			username VARCHAR(50) NOT NULL,
 			display_name VARCHAR(100) NOT NULL,
 			profile_image_url TEXT,
 			is_admin BOOLEAN NOT NULL DEFAULT FALSE,
@@ -211,6 +211,7 @@ func setupAddSourceDB(t *testing.T) *pgxpool.Pool {
 				(auth_provider = 'kick' AND kick_id IS NOT NULL)
 			)
 		);
+		CREATE UNIQUE INDEX idx_users_username_lower_unique ON users(LOWER(username));
 		CREATE TABLE banned_platform_ids (
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 			platform VARCHAR(50) NOT NULL,
@@ -273,6 +274,7 @@ func newTwitchHandler(t *testing.T, stub *addSourceStub, repo *repository.UserRe
 	return &PlatformAuthHandlerV2{
 		providers:         map[oauth.Platform]oauth.OAuthProvider{oauth.PlatformTwitch: provider},
 		userRepo:          repo,
+		shortCircuitStore: repo,
 		redis:             rdb,
 		userKeyChain:      testUserKeyChain("test-secret"),
 		jwtExpiry:         time.Hour,

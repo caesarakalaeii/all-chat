@@ -20,12 +20,14 @@ go live (see [Going live](#going-live) below).
 
 For YouTube, All-Chat discovers your live stream by polling. To avoid hammering
 YouTube for a channel that is offline, discovery **gives up after 1 hour** of not
-finding a live stream and parks the channel until it is re-triggered.
+finding a live stream and parks the channel until it is re-triggered. Your Twitch
+channel going live on the same overlay re-triggers it automatically.
 
 A normal overlay asserts "demand" for the whole time it is connected. If your OBS
 overlay is connected 24/7, that demand is always on; so when you are offline,
 discovery runs, hits the 1-hour limit, and parks. By the time you go live, the
-overlay is parked and chat does not appear until you re-trigger discovery.
+overlay is parked, and unless Twitch on the same overlay goes live too, chat does
+not appear until you re-trigger discovery.
 
 A **passive** overlay never asserts that demand, so:
 
@@ -52,7 +54,8 @@ A **passive** overlay never asserts that demand, so:
    later (which is the behaviour you want when the stream ends).
 
 > A plain browser-source refresh does **not** re-trigger a parked YouTube
-> channel; use the monitor's **Rediscover** button.
+> channel; use the monitor's **Rediscover** button. Twitch going live on the same
+> overlay re-triggers it on its own.
 
 ## Reading the platform indicator
 
@@ -63,7 +66,7 @@ parked state:
 |-----------|---------|
 | Green | Connected: chat is flowing |
 | Yellow (`reconnecting`) | Searching for the stream / retrying |
-| **Indigo (`paused`)** | Discovery gave up after 1h and is parked; use the chat monitor's **Rediscover** to retry |
+| **Indigo (`paused`)** | Discovery gave up after 1h and is parked; Twitch going live on the overlay resumes it, or use the chat monitor's **Rediscover** |
 | Red (`error`) | A real error (e.g. auth required) |
 | Dim (`offline`) | Not live |
 

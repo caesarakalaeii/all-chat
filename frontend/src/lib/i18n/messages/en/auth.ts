@@ -90,6 +90,10 @@ export const auth = {
     failed: 'Authentication failed. Please try again.',
     duplicateAccount:
       'Your {platform} channel is already connected to the All-Chat account "{username}". Sign in with that account instead. You do not need a separate {platform} login.',
+    // The name matches, which does not make the account the visitor's: the same
+    // handle on two platforms can belong to two people. Hence "if it is yours".
+    usernameTaken:
+      'An All-Chat account already uses the username "{username}". If it is yours, sign in the way you did before, then connect {platform} to one of your overlays.',
     returnHome: 'Return to Home',
   },
   viewerSuccess: {

@@ -139,6 +139,11 @@ export const overlayEditor = {
     addCommonBots: 'Add common bots',
     blockedKeywords: 'Blocked keywords',
     blockedKeywordsPlaceholder: 'Type keyword or regex, press Enter',
+    keywordAction: 'When a keyword matches',
+    keywordActionHide: 'Hide whole message',
+    keywordActionMask: 'Mask the word (****)',
+    keywordActionNote:
+      'Masking happens on the server, so the extension and every overlay see the censored text. Patterns the server cannot compile are left as they are.',
     removeTag: 'Remove {tag}',
     hideCommands: 'Hide bot commands (!)',
     // sectionRegistry.ts duplicates this label so the editor settings search
@@ -551,6 +556,8 @@ export const overlayEditor = {
     credits: 'Credits',
     clone: 'Clone',
     cloning: 'Cloning\u2026',
+    rename: 'Rename overlay',
+    renameLabel: 'Overlay name',
     copyObsUrl: 'Copy OBS URL',
     copiedObsUrl: 'Copied!',
     obsHelpTrigger: 'How do I add this to OBS?',
@@ -1162,6 +1169,7 @@ export const overlayEditor = {
     shareRequestFailed: 'Failed to send share request',
     cloned: 'Overlay cloned',
     cloneFailed: 'Failed to clone overlay',
+    renameFailed: 'Failed to rename overlay',
     // U+2014 em dash, U+2026 ellipsis.
     overlayIdReset: 'Overlay ID reset \u2014 redirecting\u2026',
     overlayIdResetFailed: 'Failed to reset overlay ID',

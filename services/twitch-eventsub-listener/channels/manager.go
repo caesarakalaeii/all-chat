@@ -61,7 +61,9 @@ type SubscriptionCallback func(broadcasterID string, accessToken string, action 
 // went missing does one Twitch API call per pass, so this bounds that repair traffic.
 const ChatSubscriptionReconcileInterval = 5 * time.Minute
 
-// UserIDResolver resolves Twitch usernames to user IDs
+// UserIDResolver resolves Twitch usernames to user IDs. It wraps ErrUserNotFound when Twitch
+// gave a verdict on that login, and for no other failure: the manager caches a verdict for an
+// hour for that login alone, and takes anything else to hold for every login.
 type UserIDResolver interface {
 	GetUserIDByLogin(ctx context.Context, login string) (string, error)
 }
@@ -105,12 +107,14 @@ type Manager struct {
 	assignmentMu      sync.RWMutex
 
 	// Resolve cache: login → broadcaster_id. A Twitch user ID is immutable, so positive
-	// results are cached for the process lifetime; unresolvable logins (deleted/invalid
-	// accounts) are negatively cached for resolveNegativeTTL. This avoids hitting the Twitch
-	// API for every source on every sync.
-	resolveMu    sync.Mutex
-	resolveCache map[string]string
-	resolveNeg   map[string]time.Time
+	// results are cached for the process lifetime; logins Twitch gave a verdict on (deleted,
+	// renamed, rejected) are negatively cached for resolveNegativeTTL. This avoids hitting the
+	// Twitch API for every source on every sync. resolvePausedUntil is the one entry that is not
+	// per login: until then no unresolved login is sent to Helix (see resolveTransientTTL).
+	resolveMu          sync.Mutex
+	resolveCache       map[string]string
+	resolveNeg         map[string]time.Time
+	resolvePausedUntil time.Time
 
 	// syncSignal triggers an immediate (coalesced) SyncChannels when demand changes, so a
 	// newly-connected overlay's channel is subscribed without waiting for the periodic tick.
@@ -154,14 +158,26 @@ func (m *Manager) SetChatReconcileInterval(d time.Duration) {
 	}
 }
 
-// resolveNegativeTTL bounds how long an unresolvable login (deleted/invalid account) stays
-// negatively cached before being retried.
+// resolveNegativeTTL bounds how long a login Twitch gave a verdict on (deleted or renamed account,
+// rejected request) stays negatively cached before being retried.
 const resolveNegativeTTL = time.Hour
+
+// resolveTransientTTL is how long every resolve is paused after a failure that is not about the
+// login: a rejected app token, a timeout, a 429, a 5xx, a network error. Such a failure holds for
+// all logins at once, so it is one shared pause and not a per-channel cache: on 2026-11-03 Twitch
+// rejected the app token for hours, and a pod restarted in that state has every active login
+// unresolved. Retrying each of them would add load to the outage and, with timeouts, keep one
+// sync pass busy for longer than the next is due. The pause makes an outage cost one probe per
+// window in total.
+const resolveTransientTTL = time.Minute
 
 // resolveBroadcasterID resolves a Twitch login to its (immutable) broadcaster user ID,
 // caching results so the listener does not call the Twitch API for every channel on every
-// sync. Failures are negatively cached for resolveNegativeTTL so deleted accounts are not
-// re-resolved each cycle.
+// sync. A verdict on the login (ErrUserNotFound) is negatively cached for that login for
+// resolveNegativeTTL. Any other failure pauses resolves for every login for resolveTransientTTL;
+// the first resolve after the pause is the probe that either re-arms it or lets the rest through.
+// Resolves have one caller, SyncChannels on Start's goroutine (TriggerSync and demand updates only
+// signal it), so two probes never race and the probe needs no single-flight.
 func (m *Manager) resolveBroadcasterID(ctx context.Context, login string) (string, error) {
 	m.resolveMu.Lock()
 	if id, ok := m.resolveCache[login]; ok {
@@ -172,16 +188,33 @@ func (m *Manager) resolveBroadcasterID(ctx context.Context, login string) (strin
 		m.resolveMu.Unlock()
 		return "", fmt.Errorf("login %q unresolved (negative-cached)", login)
 	}
+	if time.Now().Before(m.resolvePausedUntil) {
+		m.resolveMu.Unlock()
+		return "", fmt.Errorf("login %q unresolved (resolves paused after a transient Twitch failure)", login)
+	}
 	m.resolveMu.Unlock()
 
 	id, err := m.resolver.GetUserIDByLogin(ctx, login)
+	if err != nil && ctx.Err() != nil {
+		// Cut off by shutdown: this says nothing about Twitch or the login.
+		return "", err
+	}
 
 	m.resolveMu.Lock()
-	if err != nil {
-		m.resolveNeg[login] = time.Now()
-	} else {
+	switch {
+	case err == nil:
 		m.resolveCache[login] = id
 		delete(m.resolveNeg, login)
+	case errors.Is(err, ErrUserNotFound):
+		// Deleted and renamed accounts are routine; SyncChannels logs the skip at debug.
+		m.resolveNeg[login] = time.Now()
+	default:
+		m.resolvePausedUntil = time.Now().Add(resolveTransientTTL)
+		m.logger.Warn("Twitch login resolve failed for a reason that is not about the login; resolves paused for every channel",
+			zap.String("channel", login),
+			zap.Duration("retry_in", resolveTransientTTL),
+			zap.Error(err),
+		)
 	}
 	m.resolveMu.Unlock()
 	return id, err

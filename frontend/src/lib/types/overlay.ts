@@ -227,6 +227,14 @@ export interface DisplaySettings {
 
 export interface FilterSettings {
   banned_words?: string[]
+  /**
+   * What a banned_words match does to the message. 'hide' drops the whole
+   * message client-side, which is what every overlay did before this setting
+   * existed and what an absent or unrecognised value still means. 'mask' makes
+   * the message-processor star the matched text out before publishing, so the
+   * message arrives censored and is rendered rather than dropped.
+   */
+  keyword_action?: 'hide' | 'mask'
   banned_users?: string[]
   min_message_length?: number
   hide_commands?: boolean

@@ -43,6 +43,7 @@ const api = vi.hoisted(() => ({
   getConfig: vi.fn(),
   getTTSConfig: vi.fn(),
   addSource: vi.fn(),
+  update: vi.fn(),
 }))
 
 vi.mock('@/lib/api/overlays', async () => {
@@ -54,8 +55,14 @@ vi.mock('@/lib/api/shares', () => ({
   sharesApi: { getAcceptedShares: vi.fn().mockResolvedValue([]) },
 }))
 
+// One frozen state object, not a fresh one per render: the page's load effect
+// lists `user` in its deps, so a mock that returns a new object every render
+// re-fetches the overlay on every render and overwrites state the test just
+// changed. The real zustand store returns a stable reference until it is set.
+const authState = vi.hoisted(() => ({ user: { id: 'u1', username: 'streamer' } }))
+
 vi.mock('@/lib/stores/auth-store', () => ({
-  useAuthStore: () => ({ user: { id: 'u1', username: 'streamer' } }),
+  useAuthStore: () => authState,
 }))
 
 vi.mock('@/hooks/useNotificationSocket', () => ({ useNotificationSocket: () => {} }))
@@ -254,6 +261,108 @@ describe('overlay editor OBS and dock URLs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy dock URL' }))
 
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/overlay/o1/view?dock=1`)
+  })
+})
+
+/**
+ * Renaming used to mean cloning: the name was fixed at creation, and the only
+ * way to change it handed the streamer a new overlay id and a new OBS URL to
+ * paste into every scene. The inline control in the header renames in place.
+ */
+describe('overlay editor rename', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    api.get.mockResolvedValue({ id: 'o1', name: 'Main overlay', is_public_for_viewers: false })
+    api.getSources.mockResolvedValue([])
+    api.getConfig.mockResolvedValue({ display_settings: {} })
+    api.getTTSConfig.mockResolvedValue({})
+    api.update.mockImplementation((id: string, data: { name?: string }) =>
+      Promise.resolve({ id, name: data.name, is_public_for_viewers: false })
+    )
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  async function startRenaming(): Promise<HTMLInputElement> {
+    await renderEditor()
+    fireEvent.click(screen.getByRole('button', { name: 'Rename overlay' }))
+    return (await screen.findByTestId('overlay-rename-input')) as HTMLInputElement
+  }
+
+  // The pencil button is the only way in, so the streamer has already aimed at
+  // the name — landing them anywhere but in the field costs a second click.
+  it('focuses the input so the streamer can type straight away', async () => {
+    const input = await startRenaming()
+
+    await waitFor(() => expect(document.activeElement).toBe(input))
+  })
+
+  it('saves the trimmed new name on Enter', async () => {
+    const input = await startRenaming()
+
+    fireEvent.change(input, { target: { value: '  Second screen  ' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith('o1', { name: 'Second screen' }))
+    expect(await screen.findByRole('heading', { name: 'Second screen' })).toBeInTheDocument()
+  })
+
+  it('saves on blur, so a click elsewhere does not lose the edit', async () => {
+    const input = await startRenaming()
+
+    fireEvent.change(input, { target: { value: 'Second screen' } })
+    fireEvent.blur(input)
+
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith('o1', { name: 'Second screen' }))
+  })
+
+  it('discards the edit on Escape', async () => {
+    const input = await startRenaming()
+
+    fireEvent.change(input, { target: { value: 'Typed then regretted' } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+
+    expect(api.update).not.toHaveBeenCalled()
+    expect(await screen.findByRole('heading', { name: 'Main overlay' })).toBeInTheDocument()
+  })
+
+  it('keeps the old name when the field is left blank', async () => {
+    const input = await startRenaming()
+
+    fireEvent.change(input, { target: { value: '   ' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    expect(api.update).not.toHaveBeenCalled()
+    expect(await screen.findByRole('heading', { name: 'Main overlay' })).toBeInTheDocument()
+  })
+
+  // The whole point of renaming in place: the id is in the OBS URL the
+  // streamer has already pasted into their scenes.
+  it('leaves the OBS URL untouched', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const input = await startRenaming()
+
+    fireEvent.change(input, { target: { value: 'Second screen' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(api.update).toHaveBeenCalled())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy OBS URL' }))
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/overlay/o1`)
+  })
+
+  it('restores the old name when the save fails', async () => {
+    api.update.mockRejectedValue(new Error('network'))
+    const input = await startRenaming()
+
+    fireEvent.change(input, { target: { value: 'Second screen' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() => expect(api.update).toHaveBeenCalled())
+    expect(await screen.findByRole('heading', { name: 'Main overlay' })).toBeInTheDocument()
   })
 })
 

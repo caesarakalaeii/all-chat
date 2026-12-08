@@ -36,7 +36,8 @@ export const SAY_HI_PHRASES = ['said hi'] as const
  *
  * Rules (all short-circuit on first match):
  *   D-04: exact case-insensitive username/display_name match in banned_users
- *   D-03: regex keyword match (case-insensitive) against message text
+ *   D-03: regex keyword match (case-insensitive) against message text, unless
+ *         keyword_action is 'mask' and the server masked the match instead
  *   D-05: hide bot commands — messages starting with "!"
  *   D-06: minimum message length (0 = disabled)
  *   YouTube "Say hi!" button messages (opt-in, YouTube only, whole-text match)
@@ -61,8 +62,11 @@ export function shouldFilterMessage(
     return true
   }
 
-  // D-03: regex keyword match (literal strings are valid regex)
-  if (settings.banned_words?.length) {
+  // D-03: regex keyword match (literal strings are valid regex).
+  // Skipped in mask mode: the message-processor has already replaced the matched
+  // text with stars before publishing (#1325), so the keyword the streamer
+  // objected to is gone and the rest of the message is what they asked to keep.
+  if (settings.keyword_action !== 'mask' && settings.banned_words?.length) {
     for (const pattern of settings.banned_words) {
       try {
         if (new RegExp(pattern, 'i').test(text)) return true

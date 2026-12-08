@@ -66,7 +66,11 @@ secrets reach it. The bot's tool registry is served to it over a localhost MCP e
 (`--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__allchat`); each run gets a
 random bearer token bound to the requester's access mode, so the fail-closed per-mode
 gate, redaction, the repeat guard and effect reporting work as in the in-process loop.
-`--max-turns` is `SUPPORT_BOT_MAX_ITERATIONS`. A usage or rate limit parks the request in
+`--max-turns` is `SUPPORT_BOT_MAX_ITERATIONS`. A run that stops at that limit without an
+answer is followed by one more CLI run with no tools and `--max-turns 1`, which writes
+the answer from a log of the tool calls made; the reply keeps its "stopped early" note.
+The log holds each call's name, arguments and result, each cut to 2 KB, and 24 KB in
+total, oldest calls dropped first. A usage or rate limit parks the request in
 the busy queue; a resumed request starts the CLI again from the question. The image
 ships the pinned, checksum-verified binary (`Dockerfile`), which is why it runs on
 `distroless/cc` (glibc) rather than `distroless/static`.
@@ -141,7 +145,8 @@ go vet ./...
 ## Deploy
 
 Container image `ghcr.io/caesarakalaeii/allchat-support-bot`; auto-rolled by Keel. The
-Dockerfile builds from the repo root and bundles `kubectl`. Kubernetes manifests live in
-`deployments/k8s/base/support-bot/` (this repo) and `apps/workloads/all-chat/` in the
-caesar-deployment repo (authoritative). The read-only cluster RBAC is in
-`support-bot-rbac.yaml` there.
+Dockerfile builds from the repo root and bundles `kubectl`. Production runs from
+`apps/workloads/all-chat/` in the caesar-deployment repo, which also holds the read-only
+cluster RBAC (`support-bot-rbac.yaml`); change production settings, including the sticky
+reminder, there. `deployments/k8s/base/support-bot/` here is a self-hosting template with
+the server-specific values left empty, and it ships no ServiceAccount or RBAC.
