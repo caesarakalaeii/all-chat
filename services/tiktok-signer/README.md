@@ -138,11 +138,13 @@ The Dockerfile pins the image end to end: the base images by digest and
 Chromium as a fixed version downloaded from snapshot.debian.org, not from
 the apt archives. TikTok's session gate scores the browser fingerprint, so a
 rebuilt Chromium can take every warm capture down while the source is
-unchanged: that is exactly what happened on 2026-11-20, when an unpinned
-`apt-get install chromium` rolled the browser and 100% of captures started
-failing with `im/fetch 200 not captured within 90000ms` until the image was
-rolled back. Rebuilding this image is therefore a fingerprint-relevant
-event, not a routine bump.
+unchanged — rebuilding this image is a fingerprint-relevant event, not a
+routine bump. (Caveat from 2026-11-20: the warm-capture outage that day,
+ALERT-78a0f8c9fcd57179, turned out NOT to be a rebuild — byte-level diffing
+of the rolled-out image against its predecessor showed identical Chromium,
+libraries and packages, and the failure points to direct-egress IP gating.
+The pin exists so the fingerprint can never drift silently, not because that
+outage was one.)
 
 **Bumping the pinned Chromium** (deliberate decision only, since the browser
 decodes untrusted input and the pin freezes its security updates):

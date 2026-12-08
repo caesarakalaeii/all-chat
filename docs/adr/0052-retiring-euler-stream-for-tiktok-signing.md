@@ -47,9 +47,16 @@ Two incident follow-ups, absorbed into the current design:
   `src/ws/chrome-tls.ts`). Verified live by `src/sign/euler-free.live.test.ts`
   (opt-in `TIKTOK_LIVE_TESTS=1`): Euler demonstrably is not on that path.
   Because the gate scores the browser fingerprint, the signer image pins its
-  Chromium build (snapshot.debian.org version pin, see the signer README) —
-  the 2026-11-20 outage showed an unpinned rebuild alone can take every warm
-  capture down with `im/fetch 200 not captured within 90000ms`.
+  Chromium build (snapshot.debian.org version pin, see the signer README) so
+  a rebuild can never silently move the browser. The 2026-11-20
+  `TikTokPureNodeWarmCaptureFailing` outage was investigated under suspicion
+  of exactly that, but byte-diffing the rolled-out image against its
+  predecessor showed identical Chromium, libraries and packages; the failure
+  (every warm capture ending in `im/fetch 200 not captured within 90000ms`
+  on the same node, IP and rooms that had captured fine hours earlier)
+  points at TikTok-side IP/session gating of the cluster's direct egress
+  instead. The pin is reproducibility insurance, not the fix for that
+  outage.
 
 ## Context
 

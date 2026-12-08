@@ -32,16 +32,19 @@ RUN npm run build
 #
 # REPRODUCIBILITY: this image is pinned end to end. The base images are
 # pinned by digest, and Chromium is not installed from the apt archives at
-# all — it is downloaded as a fixed version from snapshot.debian.org,
-# because TikTok's session gate scores the browser fingerprint and a rebuilt
-# Chromium breaks it: the 2026-11-20 outage was an unpinned `apt-get install
-# chromium` rolling the browser out from under a signer that had captured
-# fine all day, after which every warm capture failed with `im/fetch 200 not
-# captured within 90000ms` until the image was rolled back
-# (ALERT-78a0f8c9fcd57179, ADR-0052). Cost of the pin: Chromium decodes
-# untrusted input, so the pin freezes its security updates until someone
-# deliberately re-bumps SNAPSHOT_CHROMIUM_VERSION; the procedure is in the
-# README under "Bumping the pinned Chromium".
+# all — it is downloaded as a fixed version from snapshot.debian.org. TikTok's
+# session gate scores the browser fingerprint, so what browser the image runs
+# is a capture-relevant fact, not a build detail: a rebuild that silently
+# moves Chromium can invalidate every capture at once. (The 2026-11-20
+# warm-capture outage, ALERT-78a0f8c9fcd57179, was later shown to NOT be a
+# rebuild: the rolled-out image was byte-identical in Chromium, libraries and
+# packages to the one it replaced, and the failure points to direct-egress IP
+# gating instead — see the ADR-0052 note. The pin exists so the fingerprint
+# can never drift silently, whatever the next outage turns out to be.) Cost
+# of the pin: Chromium decodes untrusted input, so the pin freezes its
+# security updates until someone deliberately re-bumps
+# SNAPSHOT_CHROMIUM_VERSION; the procedure is in the README under "Bumping
+# the pinned Chromium".
 FROM debian@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f AS brotli
 RUN apt-get update && \
     apt-get install -y --no-install-recommends cmake gcc libc6-dev make && \
