@@ -132,6 +132,37 @@ listener's `pure-node` signer (`TIKTOK_SIGNER_MODE=pure-node`) counts its
   cycle ADR-0052 warned about — it is ours now.
 - **Rate limited by TikTok (429 on /v1/sign)?** Add a residential proxy.
 
+### Pinned Chromium (image reproducibility)
+
+The Dockerfile pins the image end to end: the base images by digest and
+Chromium as a fixed version downloaded from snapshot.debian.org, not from
+the apt archives. TikTok's session gate scores the browser fingerprint, so a
+rebuilt Chromium can take every warm capture down while the source is
+unchanged: that is exactly what happened on 2026-11-20, when an unpinned
+`apt-get install chromium` rolled the browser and 100% of captures started
+failing with `im/fetch 200 not captured within 90000ms` until the image was
+rolled back. Rebuilding this image is therefore a fingerprint-relevant
+event, not a routine bump.
+
+**Bumping the pinned Chromium** (deliberate decision only, since the browser
+decodes untrusted input and the pin freezes its security updates):
+
+1. Pick the version and confirm it exists on snapshot.debian.org:
+   `curl -s "http://snapshot.debian.org/mr/binary/chromium/"` for `*~deb12u1`
+   versions, then check the pool listing under the timestamp, e.g.
+   `http://snapshot.debian.org/archive/debian-security/<TS>/pool/updates/main/c/chromium/`.
+2. Update `SNAPSHOT_TS` and `SNAPSHOT_CHROMIUM_VERSION` in the Dockerfile,
+   keeping the comment that names the capture evidence for the choice.
+3. Rebuild the image and run one lab capture (~5 s when healthy, see
+   `scripts/find-live-room.mjs`) before it reaches production: the capture,
+   not the version number, is the test that the new browser passes the gate.
+4. Keep the browser in step with `VIEWER_IDENTITY` in
+   `src/signing/identity.ts`: TikTok rejects requests whose User-Agent
+   version disagrees with the browser (see "Identity invariant"), so a major
+   browser bump means a major `VIEWER_IDENTITY` bump and a re-check of the
+   listener's pinned connector presets.
+
+
 ## Rollout (ADR-0052 lever 2)
 
 1. Deploy this service. Listener keeps `TIKTOK_SIGNER_MODE=euler` (default).

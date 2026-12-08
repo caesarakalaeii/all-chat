@@ -46,6 +46,10 @@ Two incident follow-ups, absorbed into the current design:
   meanwhile mirrors Chrome's TLS ClientHello (`tls-impersonate`,
   `src/ws/chrome-tls.ts`). Verified live by `src/sign/euler-free.live.test.ts`
   (opt-in `TIKTOK_LIVE_TESTS=1`): Euler demonstrably is not on that path.
+  Because the gate scores the browser fingerprint, the signer image pins its
+  Chromium build (snapshot.debian.org version pin, see the signer README) —
+  the 2026-11-20 outage showed an unpinned rebuild alone can take every warm
+  capture down with `im/fetch 200 not captured within 90000ms`.
 
 ## Context
 
