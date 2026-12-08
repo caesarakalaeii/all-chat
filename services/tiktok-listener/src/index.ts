@@ -486,7 +486,7 @@ interface ActiveStream {
   is_connected: boolean;
 }
 
-class TikTokListenerService {
+export class TikTokListenerService {
   private redis: RedisClientType;
   private db: Pool;
   private activeStreams: Map<string, ActiveStream> = new Map();
@@ -1257,7 +1257,7 @@ class TikTokListenerService {
    * Per CONTEXT.md: "Minimal state - just channel assignment list - New pod creates fresh connections"
    * Per CONTEXT.md: "TikTok connection state migration for unofficial library - Cannot transfer connection handles, must disconnect/reconnect"
    */
-  private async connectToStream(username: string, overlayId: string): Promise<void> {
+  async connectToStream(username: string, overlayId: string): Promise<void> {
     // Reject malformed usernames before any connection attempt (audit L24).
     const usernameCheck = validateTikTokUsername(username);
     if (!usernameCheck.valid) {
@@ -2909,9 +2909,9 @@ class TikTokListenerService {
 }
 
 // Main
-const service = new TikTokListenerService();
+export const service = new TikTokListenerService();
 
-service.start().catch((error) => {
+void service.start().catch((error) => {
   logger.error('Failed to start service', { error });
   process.exit(1);
 });
