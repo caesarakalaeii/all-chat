@@ -168,14 +168,14 @@ type ChannelInfo struct {
 // than dropped, so the response never overstates what happened.
 type ChannelInfoUpdate struct {
 	// Title is set when non-nil.
-	Title *string
+	Title *string `json:"title,omitempty"`
 	// CategoryID is set when non-nil, always a string in the API; the Kick client converts
 	// to the integer its API expects.
-	CategoryID *string
+	CategoryID *string `json:"category_id,omitempty"`
 	// Language is set when non-nil (Twitch only).
-	Language *string
+	Language *string `json:"language,omitempty"`
 	// Description is set when non-nil (YouTube only).
-	Description *string
+	Description *string `json:"description,omitempty"`
 }
 
 // IsEmpty reports whether the update would change nothing anywhere.

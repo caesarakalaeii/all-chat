@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -351,6 +352,40 @@ func TestChannelInfo_PlatformErrorIs502(t *testing.T) {
 		`{"title":"x"}`)
 
 	assert.Equal(t, http.StatusBadGateway, resp.Code)
+	require.Len(t, rec.entries, 1)
+	assert.Equal(t, audit.OutcomePlatformError, rec.entries[0].Outcome)
+}
+
+func TestChannelInfo_PatchBindsEveryWireField(t *testing.T) {
+	disp := &fakeChinfoDispatcher{updateRes: models.ChannelInfoResult{Outcome: models.DispatchPerformed, CredentialUserID: ownerID}}
+	auth := &fakeAuthorizer{owns: true, isSource: map[string]bool{"twitch|somechannel": true}}
+	h, _ := chinfoTestHandler(t, disp, fakeChinfoGate{enabled: true}, auth)
+	r := newTestRouter(h, ownerID, "")
+
+	resp := do(r, http.MethodPatch,
+		"/api/v1/moderation/overlays/"+overlayID+"/channel-info?platform=twitch&channel_id=somechannel",
+		`{"title":"t","category_id":"42","language":"de","description":"d"}`)
+
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	require.NotNil(t, disp.gotUpdate.Title)
+	require.NotNil(t, disp.gotUpdate.CategoryID, "category_id from the wire must reach the dispatcher")
+	assert.Equal(t, "42", *disp.gotUpdate.CategoryID)
+	require.NotNil(t, disp.gotUpdate.Language)
+	require.NotNil(t, disp.gotUpdate.Description)
+}
+
+func TestChannelInfo_YouTubeNotLiveIs409(t *testing.T) {
+	disp := &fakeChinfoDispatcher{updateErr: fmt.Errorf("youtube channel not live: %w", clients.ErrYouTubeNotLive)}
+	auth := &fakeAuthorizer{owns: true, isSource: map[string]bool{"youtube|UCx": true}}
+	h, rec := chinfoTestHandler(t, disp, fakeChinfoGate{enabled: true}, auth)
+	r := newTestRouter(h, ownerID, "")
+
+	resp := do(r, http.MethodPatch,
+		"/api/v1/moderation/overlays/"+overlayID+"/channel-info?platform=youtube&channel_id=UCx",
+		`{"title":"x"}`)
+
+	assert.Equal(t, http.StatusConflict, resp.Code, resp.Body.String())
+	assert.Equal(t, "not_live", chinfoBody(t, resp)["code"])
 	require.Len(t, rec.entries, 1)
 	assert.Equal(t, audit.OutcomePlatformError, rec.entries[0].Outcome)
 }

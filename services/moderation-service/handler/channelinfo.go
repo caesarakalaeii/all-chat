@@ -35,6 +35,8 @@ const (
 	codeUnsupportedField = "unsupported_field"
 	// codeEmptyUpdate: the PATCH carried no settable field at all.
 	codeEmptyUpdate = "empty_update"
+	// codeNotLive: YouTube has no live broadcast to edit for this channel.
+	codeNotLive = "not_live"
 )
 
 // Channel-info endpoints (ADR-0095): read/edit a stream source's title, category and
@@ -275,6 +277,10 @@ func (h *Handler) channelInfoError(c *gin.Context, cl caller, platform, channelI
 	case errors.Is(err, models.ErrChannelInfoUnsupportedField):
 		h.record(ctx, h.channelInfoEntry(cl, platform, channelID, audit.OutcomeDenied, err.Error()))
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "code": codeUnsupportedField})
+		return
+	case errors.Is(err, clients.ErrYouTubeNotLive):
+		h.record(ctx, h.channelInfoEntry(cl, platform, channelID, audit.OutcomePlatformError, err.Error()))
+		c.JSON(http.StatusConflict, gin.H{"error": "the channel is not live", "code": codeNotLive})
 		return
 	case errors.Is(err, clients.ErrRateLimited), errors.Is(err, clients.ErrKickRateLimited), errors.Is(err, clients.ErrYouTubeQuotaExceeded):
 		h.record(ctx, h.channelInfoEntry(cl, platform, channelID, audit.OutcomePlatformError, err.Error()))
