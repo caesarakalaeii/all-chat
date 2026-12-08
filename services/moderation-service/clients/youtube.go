@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -183,6 +184,100 @@ func (y *YouTubeClient) insertBan(ctx context.Context, token, liveChatID, banned
 	}
 }
 
+// UpdateBroadcastTitle updates the live broadcast's snippet.title. videos.update with
+// part=snippet — scope youtube.force-ssl (the same grant bans use). Requires the video's
+// OWNER token (ADR-0095): no delegated path exists. A read-modify-write is deliberately
+// NOT done here: the dispatcher reads current state first, so the handler can decide what
+// changed and refuse unsupported fields before spending quota.
+func (y *YouTubeClient) UpdateBroadcastTitle(ctx context.Context, token, broadcastID, title string) error {
+	body, err := json.Marshal(map[string]any{
+		"id":      broadcastID,
+		"snippet": map[string]any{"title": title},
+	})
+	if err != nil {
+		return fmt.Errorf("youtube: marshal broadcast update: %w", err)
+	}
+	return y.updateBroadcast(ctx, token, body)
+}
+
+// UpdateBroadcastDescription updates the live broadcast's snippet.description. Same call
+// shape and scope as UpdateBroadcastTitle.
+func (y *YouTubeClient) UpdateBroadcastDescription(ctx context.Context, token, broadcastID, description string) error {
+	body, err := json.Marshal(map[string]any{
+		"id":      broadcastID,
+		"snippet": map[string]any{"description": description},
+	})
+	if err != nil {
+		return fmt.Errorf("youtube: marshal broadcast update: %w", err)
+	}
+	return y.updateBroadcast(ctx, token, body)
+}
+
+// updateBroadcast PUTs videos.update?part=snippet and maps the status: 401 to the
+// unauthorized sentinel, 403 through classifyForbidden (which separates quota from
+// permission), other codes a descriptive error.
+func (y *YouTubeClient) updateBroadcast(ctx context.Context, token string, body []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, y.baseURL+"/videos?part=snippet", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("youtube: build request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := y.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("youtube: request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
+		return ErrYouTubeUnauthorized
+	case http.StatusForbidden:
+		return classifyForbidden(readLimited(resp.Body))
+	default:
+		return fmt.Errorf("youtube: videos.update returned %s: %s",
+			strconv.Itoa(resp.StatusCode), string(readLimited(resp.Body)))
+	}
+}
+
+// GetBroadcast reads the live broadcast's snippet (title, description) by video id.
+// GET /videos?part=snippet&id= — read-only, still force-ssl.
+func (y *YouTubeClient) GetBroadcast(ctx context.Context, token, broadcastID string) (json.RawMessage, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		y.baseURL+"/videos?"+url.Values{"part": {"snippet"}, "id": {broadcastID}}.Encode(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("youtube: build request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := y.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("youtube: request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		var payload json.RawMessage
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil && err != io.EOF {
+			return nil, fmt.Errorf("youtube: decode response: %w", err)
+		}
+		return payload, nil
+	}
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
+		return nil, ErrYouTubeUnauthorized
+	case http.StatusForbidden:
+		return nil, classifyForbidden(readLimited(resp.Body))
+	default:
+		return nil, fmt.Errorf("youtube: videos.list returned %s: %s",
+			strconv.Itoa(resp.StatusCode), string(readLimited(resp.Body)))
+	}
+}
+
 // readLimited reads a bounded prefix of an error body: enough for Google's `reason`, and never
 // enough for a hostile or runaway response to matter.
 func readLimited(r io.Reader) []byte {
@@ -214,6 +309,7 @@ func (r *YouTubeLiveChatResolver) Resolve(ctx context.Context, channelID string)
 	}
 	var state struct {
 		LiveChatID string `json:"live_chat_id"`
+		StreamID   string `json:"stream_id"`
 		IsLive     bool   `json:"is_live"`
 	}
 	if err := json.Unmarshal([]byte(data), &state); err != nil {
@@ -223,4 +319,30 @@ func (r *YouTubeLiveChatResolver) Resolve(ctx context.Context, channelID string)
 		return "", ErrYouTubeNotLive
 	}
 	return state.LiveChatID, nil
+}
+
+// ResolveBroadcastID returns the id of the channel's live broadcast VIDEO (the value
+// videos.update addresses), read from the same stream-state cache `Resolve` reads. The
+// innertube parser marks stream_id optional, so an absent id is a real runtime state and
+// must fail here rather than produce an empty-id API call. Never falls back to the
+// quota-costly search.list.
+func (r *YouTubeLiveChatResolver) ResolveBroadcastID(ctx context.Context, channelID string) (string, error) {
+	data, err := r.redis.Get(ctx, "youtube:stream:state:"+channelID).Result()
+	if errors.Is(err, redis.Nil) {
+		return "", ErrYouTubeNotLive
+	}
+	if err != nil {
+		return "", fmt.Errorf("youtube: read stream state: %w", err)
+	}
+	var state struct {
+		StreamID string `json:"stream_id"`
+		IsLive   bool   `json:"is_live"`
+	}
+	if err := json.Unmarshal([]byte(data), &state); err != nil {
+		return "", fmt.Errorf("youtube: decode stream state: %w", err)
+	}
+	if !state.IsLive || state.StreamID == "" {
+		return "", ErrYouTubeNotLive
+	}
+	return state.StreamID, nil
 }
