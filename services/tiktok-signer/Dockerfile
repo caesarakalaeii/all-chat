@@ -5,7 +5,7 @@
 # File: ./services/tiktok-signer/Dockerfile
 
 # Build stage
-FROM node:22-bookworm-slim AS builder
+FROM node@sha256:d20a7b8b4184bf74fe77499b5460a3d69e582bc733d50287e40c3fe791764851 AS builder
 
 WORKDIR /app
 
@@ -29,7 +29,23 @@ RUN npm run build
 # the system libbrotlidec, so build upstream 1.0.10 (same ABI series) and let
 # it shadow the distro copy. Drop this stage once bookworm ships a fixed
 # libbrotli1.
-FROM debian:bookworm-slim AS brotli
+#
+# REPRODUCIBILITY: this image is pinned end to end. The base images are
+# pinned by digest, and Chromium is not installed from the apt archives at
+# all — it is downloaded as a fixed version from snapshot.debian.org. TikTok's
+# session gate scores the browser fingerprint, so what browser the image runs
+# is a capture-relevant fact, not a build detail: a rebuild that silently
+# moves Chromium can invalidate every capture at once. (The 2026-11-20
+# warm-capture outage, ALERT-78a0f8c9fcd57179, was later shown to NOT be a
+# rebuild: the rolled-out image was byte-identical in Chromium, libraries and
+# packages to the one it replaced, and the failure points to direct-egress IP
+# gating instead — see the ADR-0052 note. The pin exists so the fingerprint
+# can never drift silently, whatever the next outage turns out to be.) Cost
+# of the pin: Chromium decodes untrusted input, so the pin freezes its
+# security updates until someone deliberately re-bumps
+# SNAPSHOT_CHROMIUM_VERSION; the procedure is in the README under "Bumping
+# the pinned Chromium".
+FROM debian@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f AS brotli
 RUN apt-get update && \
     apt-get install -y --no-install-recommends cmake gcc libc6-dev make && \
     rm -rf /var/lib/apt/lists/*
@@ -42,10 +58,23 @@ RUN tar -xzf /tmp/brotli.tar.gz -C /tmp && \
 
 # Production stage: Chromium is required for the signing session. Bookworm
 # (not alpine) because puppeteer's bundled chromium needs glibc.
-FROM node:22-bookworm-slim
+FROM node@sha256:d20a7b8b4184bf74fe77499b5460a3d69e582bc733d50287e40c3fe791764851
 
-# Chromium, the shared libs it needs on bookworm, and an X server with Mesa
-# GL. Page-viewer mode (ADR-0052 post-2026-09-09) runs Chromium non-headless:
+# Chromium comes from the Debian snapshot archive (see the brotli stage's
+# REPRODUCIBILITY note): the archive state of 20261120T001310Z, pinned by
+# the archive's own pool paths. Fetched as files instead of via sources.list
+# so apt can never upgrade the browser in a later RUN, and so the image does
+# not depend on snapshot.debian.org being reachable for every apt
+# transaction. All three .deb exist at this path on snapshot.debian.org;
+# re-verify when bumping.
+ARG SNAPSHOT_TS=20261120T001310Z
+ARG SNAPSHOT_CHROMIUM_VERSION=156.0.8078.79-1~deb12u1
+ARG SNAPSHOT_BASE_URL=https://snapshot.debian.org/archive/debian-security/${SNAPSHOT_TS}/pool/updates/main/c/chromium
+# Remaining runtime dependencies of the pinned Chromium, from the live
+# archive: ordinary libraries whose rebuild is harmless to the fingerprint.
+# Installed BEFORE the pinned browser .deb so apt's dependency resolution
+# sees a consistent tree (the browser's deps must be present, or installable,
+# when dpkg unpacks it).
 # Xvfb + llvmpipe passes TikTok's session gate (measured 2026-09-15; the
 # earlier failures were --disable-gpu/SwiftShader, not software GL). The
 # entrypoint starts X on the node GPU when /dev/dri is passed through,
@@ -54,7 +83,6 @@ FROM node:22-bookworm-slim
 # wedge the page (see viewer.ts); it was removed with them.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-      chromium \
       xvfb \
       xauth \
       x11-utils \
@@ -80,7 +108,38 @@ RUN apt-get update && \
       libxfixes3 \
       libxkbcommon0 \
       libxrandr2 \
+      libopenh264-7 \
+      libatspi2.0-0 \
+      libcairo2 \
+      libdav1d6 \
+      libdouble-conversion3 \
+      libexpat1 \
+      libflac12 \
+      libfontconfig1 \
+      libfreetype6 \
+      libglib2.0-0 \
+      libgtk-3-0 \
+      libharfbuzz-subset0 \
+      libharfbuzz0b \
+      libjpeg62-turbo \
+      liblcms2-2 \
+      libminizip1 \
+      libopenjp2-7 \
+      libopus0 \
+      libpango-1.0-0 \
+      libpulse0 \
+      libudev1 \
+      libxcb1 \
+      libxnvctrl0 \
     && rm -rf /var/lib/apt/lists/*
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl xz-utils && \
+    for p in chromium chromium-common chromium-sandbox; do \
+      curl -fsSL "${SNAPSHOT_BASE_URL}/${p}_${SNAPSHOT_CHROMIUM_VERSION}_amd64.deb" -o "/tmp/${p}.deb"; \
+    done && \
+    dpkg -i /tmp/chromium-common.deb /tmp/chromium-sandbox.deb /tmp/chromium.deb; \
+    rm -rf /var/lib/apt/lists/*
 
 # Patched brotli (see the brotli stage). /usr/local/lib is searched before the
 # multiarch dir, so after ldconfig Chromium and every other consumer resolve
