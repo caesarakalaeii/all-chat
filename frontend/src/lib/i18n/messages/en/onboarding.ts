@@ -122,6 +122,9 @@ export const onboarding = {
     flairsTitle: 'Viewer flairs',
     flairsBody:
       'Premium cosmetics for chatters, like animated name gradients, under Flairs in the navigation.',
+    streamInfoTitle: 'Stream info editing',
+    streamInfoBody:
+      "Change your stream's title and category right from the Monitor View, on Twitch and Kick; on YouTube the title (and description). Let a trusted moderator do it under Moderators. (Premium)",
     streamDeckTitle: 'Stream Deck buttons',
     streamDeckBody:
       'Drive polls, predictions and canned messages from a physical button. Link a Stream Deck or StreamController under Paired devices — nothing to copy or paste. Starting a poll or prediction is still Premium.',

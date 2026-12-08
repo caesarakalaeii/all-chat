@@ -21,6 +21,9 @@ All require a user JWT (forwarded by the gateway; re-validated here). Mounted un
 | `POST` | `/overlays/:id/timeout` | `{ platform, channel_id, target_user_id, target_username, duration_seconds, reason? }` |
 | `POST` | `/overlays/:id/ban`     | `{ platform, channel_id, target_user_id, target_username, reason? }` |
 | `POST` | `/overlays/:id/unban`   | `{ platform, channel_id, target_user_id }` |
+| `GET`   | `/overlays/:id/channel-info` | — → current `{ platform, channel_id, title, category_id?, category_name?, language?, description?, outcome }` |
+| `PATCH` | `/overlays/:id/channel-info` | `{ title?, category_id?, language?, description? }` (all optional pointers; empty update is 422; fields the platform cannot set are rejected 422 `unsupported_field`, never silently dropped) |
+| `GET`   | `/overlays/:id/channel-info/categories` | — → `{ platform, query, categories: [{id, name, box_art_url}] }` (Twitch and Kick only) |
 
 Send a unique `Idempotency-Key` header on each POST (double-click/retry dedup). Per-user rate limiting
 applies (`MODERATION_RATE_PER_MIN`, default 30/min).
@@ -52,6 +55,14 @@ false is what keeps the opt-in reachable.
 
 `ad_breaks_granted` is the same flag for the Twitch ad break opt-in: true only for an owner whose
 Twitch credential holds `channel:read:ads`, with the same false-when-unsure rule.
+
+Channel info (ADR-0095) extends capabilities with `channel_info_enabled` (the gate for the overlay
+owner) and per source `can_edit_channel_info` — true for the owner on twitch/kick/youtube whose
+credential holds the platform's channel-info scope, and for a delegated moderator only when the
+streamer's grant carries the `channel_info` flag. Every channel-info read and write is performed
+with the STREAMER's credential (no platform offers a delegated channel-edit scope), which makes this
+the documented exception to the ADR-0048 invariant that a delegated row's `credential_user_id` equals
+its `actor_user_id`: here it records the owner while the moderator is the audited actor.
 
 A caller with **no role** and an overlay that **does not exist** produce a byte-identical body, so this
 endpoint is not an overlay-existence oracle either.
@@ -149,6 +160,19 @@ Admin **impersonation** is allowed but always attributed: the action runs as the
 | Discord | delete, timeout, ban, unban | **live** — bot REST (delete `messages`, member `communication_disabled_until`/`bans`); each action gated by the bot's effective guild permission |
 | YouTube | timeout, ban | **live** — `liveChatBans.insert` via the acting human's own token (`force-ssl` scope-gated); a timeout is a *temporary* ban on the same endpoint, so one scope covers both. liveChatId from the listener's Redis cache; quota-accounted (ADR-0006). **Delete and unban are absent for want of a usable id, not a scope**: delete keys on a Data API message id while production ingests InnerTube renderer ids, and unban keys on the ban resource id `insert` returns, which nothing persists and no list endpoint can recover |
 | TikTok | — | unsupported (no moderation API) — reported `unsupported_platform` |
+
+Channel info (ADR-0095, premium gate `channel_info`, migration 130) covers twitch/kick/youtube:
+
+| Platform | Editable | Notes |
+|---|---|---|
+| Twitch | title, category (`PATCH /helix/channels`) | `channel:manage:broadcast`; the platform's language/tags/labels are supported by Helix but excluded from v1 |
+| Kick | title, category (`PATCH /public/v1/channels`) | `channel:write` for the write and `channel:read` for the read-back (consent requests both); category ids are numeric and a non-numeric value is rejected 422 without a call. Kick's PATCH also accepts `custom_tags`, so excluding tags is a deliberate v1 product narrowing, not a platform limit |
+| YouTube | title, description (`videos.update`, `part=snippet`) | scope `youtube.force-ssl`, already granted by the ADR-0017 consent; 50 quota units per write through the ADR-0006 reserve/confirm/rollback path; needs the live broadcast's video id, read from the cached `youtube:stream:state:<channel>` payload, and answers 409 `not_live` when there is none. There is no game category on YouTube |
+
+A read or write for a caller without the scope returns 403 with `requires_reauth: true` and the
+missing scope, which the monitor renders as the owner re-consent CTA (the `channel_info`
+pseudo-action on the existing advanced-controls consent flow). A 429 means rate limited; a 502 means
+the platform call failed.
 
 The broadcaster credential is resolved for both primary-login and **linked** (non-primary-login) accounts:
 Twitch/Kick/YouTube each UNION the users row with their per-link token table (`*_oauth_tokens`, which
@@ -273,6 +297,10 @@ caller, which delegation inverts); `capabilities` stays ungated but returns `ena
 (gate ∧ `users.is_premium`, fail-closed) so the dashboard hides controls for non-cohort owners.
 Graduate to everyone by flipping the gate to `is_premium=FALSE` via the feature-gate admin endpoint —
 no redeploy. Locally, non-premium users can either set `users.is_premium=true` or flip the gate to test.
+
+Channel info carries its own gate key, `channel_info` (seeded `is_premium=TRUE`, migration 130), so it
+can be rolled back without touching moderation itself. Same owner-keyed evaluation and same
+flip-to-open path.
 
 ## Phasing
 

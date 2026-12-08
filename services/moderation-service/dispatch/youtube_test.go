@@ -18,6 +18,7 @@ package dispatch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -73,6 +74,13 @@ type fakeYTAPI struct {
 	banned     string
 	method     string
 	duration   int
+
+	// channel-info leg (ADR-0095): the broadcast-id each videos call addressed and the
+	// snippets applied, recorded separately from the moderation leg.
+	chinfoBroadcastIDs []string
+	chinfoTitles       []string
+	chinfoDescriptions []string
+	broadcastPayload   json.RawMessage
 }
 
 func (f *fakeYTAPI) next(token, liveChatID, bannedChannelID string) error {
@@ -96,12 +104,45 @@ func (f *fakeYTAPI) TimeoutUser(_ context.Context, token, liveChatID, bannedChan
 	return f.next(token, liveChatID, bannedChannelID)
 }
 
+func (f *fakeYTAPI) GetBroadcast(_ context.Context, token, broadcastID string) (json.RawMessage, error) {
+	f.tokensSeen = append(f.tokensSeen, token)
+	f.chinfoBroadcastIDs = append(f.chinfoBroadcastIDs, broadcastID)
+	return f.broadcastPayload, nil
+}
+
+func (f *fakeYTAPI) UpdateBroadcastTitle(_ context.Context, token, broadcastID, title string) error {
+	f.tokensSeen = append(f.tokensSeen, token)
+	f.chinfoBroadcastIDs = append(f.chinfoBroadcastIDs, broadcastID)
+	f.chinfoTitles = append(f.chinfoTitles, title)
+	return f.nextError()
+}
+
+func (f *fakeYTAPI) UpdateBroadcastDescription(_ context.Context, token, broadcastID, description string) error {
+	f.tokensSeen = append(f.tokensSeen, token)
+	f.chinfoBroadcastIDs = append(f.chinfoBroadcastIDs, broadcastID)
+	f.chinfoDescriptions = append(f.chinfoDescriptions, description)
+	return f.nextError()
+}
+
+func (f *fakeYTAPI) nextError() error {
+	var err error
+	if f.calls < len(f.results) {
+		err = f.results[f.calls]
+	}
+	f.calls++
+	return err
+}
+
 type fakeLiveChat struct {
 	id  string
 	err error
 }
 
 func (f fakeLiveChat) Resolve(context.Context, string) (string, error) { return f.id, f.err }
+
+func (f fakeLiveChat) ResolveBroadcastID(context.Context, string) (string, error) {
+	return f.id, f.err
+}
 
 type fakeQuota struct {
 	reserveOK          bool

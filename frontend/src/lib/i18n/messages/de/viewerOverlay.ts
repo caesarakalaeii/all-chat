@@ -517,6 +517,26 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
       'Die Rollen-Hierarchie von Discord blockiert das \u2014 deine höchste Rolle muss über ihrer liegen',
     botMissingPermission:
       'Dem All-Chat-Bot wurde diese Discord-Berechtigung nicht gegeben \u2014 bitte den Streamer, ihn neu einzuladen',
+    streamInfoTitle: 'Stream-Infos',
+    streamInfoTitleLabel: 'Stream-Titel',
+    streamInfoTitlePlaceholder: 'Worum es in deinem Stream gerade geht',
+    streamInfoCategoryLabel: 'Kategorie',
+    streamInfoCategoryPlaceholder: 'Kategorien suchen',
+    streamInfoApplyCategory: 'Kategorie übernehmen',
+    streamInfoDescriptionLabel: 'Beschreibung',
+    streamInfoNotEnabled:
+      'Das Bearbeiten von Stream-Infos ist hier für {platform} noch nicht aktiviert.',
+    streamInfoEnableAction: 'Stream-Info-Bearbeitung aktivieren',
+    streamInfoSaved: 'Stream-Infos gespeichert',
+    streamInfoSaveFailed: 'Stream-Infos konnten nicht gespeichert werden',
+    streamInfoReauthNeeded:
+      '{platform} verlangt eine erneute Autorisierung, um Stream-Infos zu ändern',
+    streamInfoNotLive:
+      'YouTube meldet, dass der Stream nicht live ist, deshalb konnte der Titel nicht geändert werden',
+    streamInfoRateLimited: 'Zu viele Änderungen in Folge, bitte kurz warten',
+    streamInfoPlatformFailed: '{platform} hat die Änderung abgelehnt, bitte erneut versuchen',
+    streamInfoSave: 'Speichern…',
+    streamInfoSaving: 'Speichern…',
   },
 
   dock: {

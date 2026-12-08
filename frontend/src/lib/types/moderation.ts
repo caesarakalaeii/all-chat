@@ -45,6 +45,15 @@ export type ModerationPlatform =
 export type ModerationAction = 'delete' | 'timeout' | 'ban' | 'unban'
 
 /**
+ * An action the OWNER's re-consent endpoint accepts, which is NOT necessarily
+ * delegatable. `channel_info` (ADR-0095) is owner-credential by construction:
+ * no platform offers a delegated "edit someone else's channel" scope, so it
+ * rides the owner consent flow only and must never widen `ModerationAction`,
+ * which doubles as the grant-delegatable action union.
+ */
+export type ConsentAction = ModerationAction | 'channel_info'
+
+/**
  * Why a source cannot be moderated, when `moderatable` is false.
  *
  * The first two can describe either role; the rest only ever describe a delegated
@@ -85,6 +94,13 @@ export interface SourceCapability {
    * Optional; absent ⇒ treat as false (no send scope granted / unsupported).
    */
   can_send?: boolean
+  /**
+   * Whether the caller may edit this source's stream info (title, category,
+   * ADR-0095). True for the owner on twitch/kick/youtube, and for a delegated
+   * moderator only when the streamer's grant carries the channel_info flag.
+   * Optional; absent means treat as false (unsupported platform / no scope).
+   */
+  can_edit_channel_info?: boolean
 }
 
 /** Overlay-wide moderation capabilities for the logged-in viewer. */
@@ -135,6 +151,13 @@ export interface ModerationCapabilities {
    * keep the opt-in visible.
    */
   ad_breaks_granted?: boolean
+  /**
+   * Whether the channel-info premium gate (ADR-0008, key `channel_info`) is open
+   * for the overlay OWNER. Same semantics as `enabled`: false for everyone while
+   * closed, and a moderator is shown the streamer's plan as the cause, never an
+   * upgrade prompt.
+   */
+  channel_info_enabled?: boolean
   sources: SourceCapability[]
 }
 
@@ -214,6 +237,12 @@ export interface ModeratorGrant {
   invite_expires_at?: string
   suspended_at?: string
   last_action_at?: string
+  /**
+   * Whether this grant may edit the streamer's stream info (ADR-0095). Off by
+   * default; the streamer opts in per moderator. Never part of `actions`, so it
+   * does not widen the moderator's own consent screen.
+   */
+  channel_info?: boolean
 }
 
 /**
@@ -291,6 +320,8 @@ export interface UpdateGrantRequest {
   actions?: ModerationAction[]
   /** Partial map: only the platforms named here change. */
   platforms?: Partial<Record<DelegatablePlatform, boolean>>
+  /** Omit to leave the stream-info permission untouched (absent = leave alone). */
+  channel_info?: boolean
 }
 
 /**
@@ -332,6 +363,8 @@ export interface Delegation {
    */
   available: boolean
   accepted_at?: string
+  /** Whether this grant lets this moderator edit the streamer's stream info (ADR-0095). */
+  channel_info?: boolean
   last_action_at?: string
 }
 

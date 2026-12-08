@@ -383,6 +383,28 @@ export function OnboardingChecklist({
                   <p className="text-xs text-text-sub">{t('onboarding.extras.moderatorsBody')}</p>
                 </li>
                 <li>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-text">
+                      {t('onboarding.extras.streamInfoTitle')}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!activeOverlayId}
+                      onClick={() => {
+                        trackEvent('cta_click', {
+                          cta: 'streamInfo',
+                          location: 'onboarding-extras',
+                        })
+                        if (activeOverlayId) router.push(`/overlays/${activeOverlayId}`)
+                      }}
+                    >
+                      {t('onboarding.checklist.showMe')}
+                    </Button>
+                  </div>
+                  <p className="text-xs text-text-sub">{t('onboarding.extras.streamInfoBody')}</p>
+                </li>
+                <li>
                   <span className="font-medium text-text">
                     {t('onboarding.extras.sharedChatTitle')}
                   </span>

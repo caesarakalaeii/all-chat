@@ -100,7 +100,9 @@ channel-agnostic `users` fallback would match any channel id).
   Dormancy-suspend after 90 days idle (owner re-activates); soft cap of 10 at
   invite time (409 on the 11th); no chat-send; explicit acceptance
   (`pending` until accepted).
-- **Audit**: five distinguishable identities — actor, role, overlay owner,
+- **Audit** (with one deliberate exception, ADR-0095: channel-info edits act
+  with the streamer's credential, so their `credential_user_id` is the owner's,
+  not the actor's): five distinguishable identities — actor, role, overlay owner,
   whose credential actually acted (the machine-checkable proof of
   no-fallback), platform actor id. `actor_role IS NULL` means legacy owner.
   Idempotency: keep the client `Idempotency-Key` (an escalation must not

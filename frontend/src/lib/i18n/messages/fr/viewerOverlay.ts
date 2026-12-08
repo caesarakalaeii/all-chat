@@ -518,6 +518,26 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
       'La hiérarchie des rôles de Discord bloque cette action : votre rôle le plus élevé doit être au-dessus du sien',
     botMissingPermission:
       "Le bot All-Chat n'a pas reçu cette autorisation Discord : demandez au streamer de le réinviter",
+    streamInfoTitle: 'Infos du stream',
+    streamInfoTitleLabel: 'Titre du stream',
+    streamInfoTitlePlaceholder: 'Le sujet de ton stream en ce moment',
+    streamInfoCategoryLabel: 'Catégorie',
+    streamInfoCategoryPlaceholder: 'Rechercher des catégories',
+    streamInfoApplyCategory: 'Appliquer la catégorie',
+    streamInfoDescriptionLabel: 'Description',
+    streamInfoNotEnabled:
+      'La modification des infos du stream n’est pas encore activée pour {platform} ici.',
+    streamInfoEnableAction: 'Activer la modification des infos du stream',
+    streamInfoSaved: 'Infos du stream enregistrées',
+    streamInfoSaveFailed: 'Impossible d’enregistrer les infos du stream',
+    streamInfoReauthNeeded:
+      '{platform} demande une nouvelle autorisation pour modifier les infos du stream',
+    streamInfoNotLive:
+      'YouTube indique que le stream n’est pas en direct, le titre n’a pas pu être modifié',
+    streamInfoRateLimited: 'Trop de modifications d’affilée, veuillez patienter un instant',
+    streamInfoPlatformFailed: '{platform} a refusé la modification, veuillez réessayer',
+    streamInfoSave: 'Enregistrer',
+    streamInfoSaving: 'Enregistrement…',
   },
 
   dock: {
@@ -568,6 +588,7 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
   list: {
     empty: "Aucun soutien pour l'instant",
   },
+
   statusIndicator: {
     active: '{platform} - {channel} (Actif)',
     inactive: '{platform} - {channel} (Inactif)',

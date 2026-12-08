@@ -210,6 +210,10 @@ type ModeratorGrant struct {
 	InviteeLabel string             `json:"invitee_label,omitempty"`
 	Actions      []string           `json:"actions"`
 	Platforms    []GrantPlatformLeg `json:"platforms"`
+	// ChannelInfo is the per-moderator stream-info opt-in (ADR-0095). Separate from Actions
+	// for the same reason it is separate in UpdateGrantRequest: the write runs with the
+	// streamer's credential, so it is a grant-scoped flag, not a moderator consent scope.
+	ChannelInfo bool `json:"channel_info"`
 	// ExpectedPlatform / ExpectedAccount echo a pre-binding so the panel can show who the
 	// outstanding invite is for.
 	ExpectedPlatform string     `json:"expected_platform,omitempty"`
@@ -237,6 +241,10 @@ type UpdateGrantRequest struct {
 	// Platforms maps a platform to its enablement. Only the listed platforms change, so the UI
 	// can send one toggle without restating the rest.
 	Platforms map[string]bool `json:"platforms"`
+	// ChannelInfo toggles the per-moderator stream-info opt-in (ADR-0095). Absent leaves it
+	// alone. Deliberately NOT part of Actions: it must never reach the moderator's consent
+	// screen, because the write runs with the streamer's credential, not the moderator's.
+	ChannelInfo *bool `json:"channel_info"`
 }
 
 // InviteTokenRequest carries an invite secret. It is a POST body rather than a path parameter on
@@ -293,6 +301,10 @@ type Delegation struct {
 	// Available reports whether the streamer's plan currently has delegated moderation open
 	// (ADR-0008, keyed on the owner). When false the moderator is shown the streamer's plan as the
 	// cause — never an upgrade prompt for a plan that is not theirs to buy.
+	// ChannelInfo reports whether the streamer opted this moderator in for stream-info
+	// editing (ADR-0095). The write runs with the streamer's credential, so this flag is the
+	// moderator's only authority for it; false is why the panel greys the controls.
+	ChannelInfo  bool       `json:"channel_info"`
 	Available    bool       `json:"available"`
 	AcceptedAt   *time.Time `json:"accepted_at,omitempty"`
 	LastActionAt *time.Time `json:"last_action_at,omitempty"`

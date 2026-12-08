@@ -44,6 +44,26 @@ func newTestKickClient(t *testing.T, status int, captured *capturedRequest) (*Ki
 	return c, srv.Close
 }
 
+// newTestKickBodyClient serves a 200 with the given body while recording the request, for the
+// channel-info reads whose value is the response payload.
+func newTestKickBodyClient(t *testing.T, body string, captured *capturedRequest) (*KickClient, func()) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		captured.method = r.Method
+		captured.path = r.URL.Path
+		captured.auth = r.Header.Get("Authorization")
+		if captured.query == nil {
+			captured.query = map[string]string{}
+		}
+		for k := range r.URL.Query() {
+			captured.query[k] = r.URL.Query().Get(k)
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	c := &KickClient{httpClient: srv.Client(), baseURL: srv.URL}
+	return c, srv.Close
+}
+
 func TestKickBanUser_PermanentOmitsDuration(t *testing.T) {
 	var got capturedRequest
 	c, done := newTestKickClient(t, http.StatusOK, &got)
@@ -179,4 +199,107 @@ func TestKickStatusMapping(t *testing.T) {
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, ErrKickUnauthorized)
 	assert.NotErrorIs(t, err, ErrKickForbidden)
+}
+
+func TestKickUpdateChannel_PartialBody(t *testing.T) {
+	title := "New title"
+	categoryID := "42"
+	var got capturedRequest
+	c, done := newTestKickClient(t, http.StatusOK, &got)
+	defer done()
+
+	err := c.UpdateChannel(context.Background(), "tok", "12345", &title, &categoryID)
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodPatch, got.method)
+	assert.Equal(t, "/channels", got.path)
+	assert.Equal(t, "Bearer tok", got.auth)
+	assert.Equal(t, float64(12345), got.body["broadcaster_user_id"], "ids are sent as JSON numbers")
+	assert.Equal(t, "New title", got.body["stream_title"])
+	assert.Equal(t, float64(42), got.body["category_id"], "the string id arrives as the integer Kick expects")
+}
+
+func TestKickUpdateChannel_TitleOnly(t *testing.T) {
+	title := "Only title"
+	var got capturedRequest
+	c, done := newTestKickClient(t, http.StatusOK, &got)
+	defer done()
+
+	err := c.UpdateChannel(context.Background(), "tok", "12345", &title, nil)
+	require.NoError(t, err)
+	_, hasCategory := got.body["category_id"]
+	assert.False(t, hasCategory, "nil fields are omitted so a partial update cannot blank a value")
+}
+
+func TestKickUpdateChannel_RejectsNonNumericCategoryBeforeAnyRequest(t *testing.T) {
+	var got capturedRequest
+	c, done := newTestKickClient(t, http.StatusOK, &got)
+	defer done()
+
+	categoryID := "not-a-number"
+	err := c.UpdateChannel(context.Background(), "tok", "12345", nil, &categoryID)
+	require.Error(t, err)
+	assert.Empty(t, got.method, "a malformed category id must fail before any HTTP request")
+}
+
+func TestKickUpdateChannel_RejectsNonNumericBroadcasterBeforeAnyRequest(t *testing.T) {
+	var got capturedRequest
+	c, done := newTestKickClient(t, http.StatusOK, &got)
+	defer done()
+
+	title := "x"
+	err := c.UpdateChannel(context.Background(), "tok", "abc", &title, nil)
+	require.Error(t, err)
+	assert.Empty(t, got.method, "a malformed broadcaster id must fail before any HTTP request")
+}
+
+func TestKickGetChannel(t *testing.T) {
+	var got capturedRequest
+	c, done := newTestKickBodyClient(t, `{"data":[{"stream_title":"Hello"}]}`, &got)
+	defer done()
+
+	payload, err := c.GetChannel(context.Background(), "tok", "12345")
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodGet, got.method)
+	assert.Equal(t, "12345", got.query["broadcaster_user_id"])
+	assert.Contains(t, string(payload), "Hello")
+}
+
+func TestKickGetChannel_RejectsNonNumericBroadcaster(t *testing.T) {
+	var got capturedRequest
+	c, done := newTestKickClient(t, http.StatusOK, &got)
+	defer done()
+
+	_, err := c.GetChannel(context.Background(), "tok", "abc")
+	require.Error(t, err)
+	assert.Empty(t, got.method)
+}
+
+func TestKickSearchCategories(t *testing.T) {
+	var got capturedRequest
+	c, done := newTestKickBodyClient(t, `{"data":[{"id":"1","name":"FPS"}]}`, &got)
+	defer done()
+
+	payload, err := c.SearchCategories(context.Background(), "tok", "fps")
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodGet, got.method)
+	assert.Equal(t, "fps", got.query["q"])
+	assert.Contains(t, string(payload), "FPS")
+}
+
+func TestKickChannelInfo_StatusMapping(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		want   error
+	}{
+		{http.StatusUnauthorized, ErrKickUnauthorized},
+		{http.StatusForbidden, ErrKickForbidden},
+		{http.StatusTooManyRequests, ErrKickRateLimited},
+	} {
+		var got capturedRequest
+		c, done := newTestKickClient(t, tc.status, &got)
+		title := "t"
+		err := c.UpdateChannel(context.Background(), "tok", "1", &title, nil)
+		assert.ErrorIs(t, err, tc.want, "status %d", tc.status)
+		done()
+	}
 }

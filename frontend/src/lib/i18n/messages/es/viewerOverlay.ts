@@ -510,6 +510,26 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
       'La jerarquía de roles de Discord lo impide: tu rol más alto tiene que estar por encima del suyo',
     botMissingPermission:
       'El bot de All-Chat no recibió este permiso de Discord: pide al streamer que lo vuelva a invitar',
+    streamInfoTitle: 'Datos del directo',
+    streamInfoTitleLabel: 'Título del directo',
+    streamInfoTitlePlaceholder: 'De qué va tu directo ahora mismo',
+    streamInfoCategoryLabel: 'Categoría',
+    streamInfoCategoryPlaceholder: 'Buscar categorías',
+    streamInfoApplyCategory: 'Aplicar categoría',
+    streamInfoDescriptionLabel: 'Descripción',
+    streamInfoNotEnabled:
+      'La edición de datos del directo aún no está activada para {platform} aquí.',
+    streamInfoEnableAction: 'Activar la edición de datos del directo',
+    streamInfoSaved: 'Datos del directo guardados',
+    streamInfoSaveFailed: 'No se pudieron guardar los datos del directo',
+    streamInfoReauthNeeded:
+      '{platform} necesita que autorices de nuevo para cambiar los datos del directo',
+    streamInfoNotLive:
+      'YouTube indica que el directo no está en vivo, así que no se pudo cambiar el título',
+    streamInfoRateLimited: 'Demasiados cambios seguidos, espera un momento',
+    streamInfoPlatformFailed: '{platform} rechazó el cambio, inténtalo de nuevo',
+    streamInfoSave: 'Guardar',
+    streamInfoSaving: 'Guardando…',
   },
 
   dock: {
@@ -559,6 +579,7 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
   list: {
     empty: 'Aún no hay apoyos',
   },
+
   statusIndicator: {
     active: '{platform} - {channel} (Activo)',
     inactive: '{platform} - {channel} (Inactivo)',

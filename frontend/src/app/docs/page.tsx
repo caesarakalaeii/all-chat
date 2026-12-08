@@ -524,6 +524,13 @@ export default function DocsPage() {
                   premium: <a href="#premium">{t('docs.guide.tocPremium')}</a>,
                 })}
               </p>
+              <p>
+                {interpolateElements(t('docs.guide.streamInfoBody'), {
+                  streamInfo: <strong>{t('docs.guide.streamInfoEmphasis')}</strong>,
+                  premium: <a href="#premium">{t('docs.guide.tocPremium')}</a>,
+                  moderators: <a href="#moderation">{t('docs.guide.moderationHeading')}</a>,
+                })}
+              </p>
             </section>
 
             {/* Engagement */}

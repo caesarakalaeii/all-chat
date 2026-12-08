@@ -192,3 +192,75 @@ func TestDelegatedWriteSendsDistinctModeratorID(t *testing.T) {
 		assert.Equal(t, "777", got.query["moderator_id"])
 	})
 }
+
+func TestTwitchUpdateChannel_PartialBody(t *testing.T) {
+	title := "New title"
+	categoryID := "509658"
+	var got capturedRequest
+	c, done := newTestClient(t, http.StatusNoContent, &got)
+	defer done()
+
+	err := c.UpdateChannel(context.Background(), "tok", "12345", &title, &categoryID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodPatch, got.method)
+	assert.Equal(t, "/channels", got.path)
+	assert.Equal(t, "Bearer tok", got.auth)
+	assert.Equal(t, "12345", got.body["broadcaster_id"])
+	assert.Equal(t, "New title", got.body["title"])
+	assert.Equal(t, "509658", got.body["game_id"], "the category id is Helix's game_id")
+	_, hasLang := got.body["broadcaster_language"]
+	assert.False(t, hasLang, "nil fields are omitted so a partial update cannot blank a value")
+}
+
+func TestTwitchGetChannel(t *testing.T) {
+	var got capturedRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.method = r.Method
+		if got.query == nil {
+			got.query = map[string]string{}
+		}
+		for k := range r.URL.Query() {
+			got.query[k] = r.URL.Query().Get(k)
+		}
+		got.auth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"data":[{"title":"Hello","game_id":"509658","game_name":"Just Chatting","broadcaster_language":"en"}]}`))
+	}))
+	defer srv.Close()
+	c := &TwitchClient{httpClient: srv.Client(), clientID: "test-client-id", baseURL: srv.URL}
+
+	payload, err := c.GetChannel(context.Background(), "tok", "12345")
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodGet, got.method)
+	assert.Equal(t, "12345", got.query["broadcaster_id"])
+	assert.Equal(t, "Bearer tok", got.auth)
+	assert.Contains(t, string(payload), "Hello", "the read returns the stored channel state")
+}
+
+func TestTwitchSearchCategories(t *testing.T) {
+	var got capturedRequest
+	c, done := newTestClient(t, http.StatusOK, &got)
+	defer done()
+
+	_, err := c.SearchCategories(context.Background(), "tok", "just chatting")
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodGet, got.method)
+	assert.Equal(t, "just chatting", got.query["query"])
+}
+
+func TestTwitchChannelInfo_StatusMapping(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		want   error
+	}{
+		{http.StatusUnauthorized, ErrUnauthorized},
+		{http.StatusForbidden, ErrForbidden},
+		{http.StatusTooManyRequests, ErrRateLimited},
+	} {
+		var got capturedRequest
+		c, done := newTestClient(t, tc.status, &got)
+		title := "t"
+		err := c.UpdateChannel(context.Background(), "tok", "1", &title, nil, nil)
+		assert.ErrorIs(t, err, tc.want, "status %d", tc.status)
+		done()
+	}
+}

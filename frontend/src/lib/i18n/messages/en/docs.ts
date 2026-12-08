@@ -286,6 +286,9 @@ export const docs = {
     moderationEnable:
       'The first time, use {enable} to grant the extra permissions (for Discord you re-invite the bot). Moderating from your overlay is a {premium} feature.',
     moderationEnableEmphasis: 'Enable moderation & chat sending',
+    streamInfoBody:
+      "Change the stream's title and category straight from the monitor view with {streamInfo}. Twitch and Kick support title and category; YouTube supports the title and description of the live broadcast, with no game category. Editing stream info is a {premium} feature, and a delegated moderator can do it only when the streamer grants it per moderator under {moderators}.",
+    streamInfoEmphasis: 'Stream info',
     engagementHeading: 'Polls, predictions & points',
     engagementIntro:
       'All-Chat has its own {polls}, {predictions} and {points} that work across every connected platform, not just Twitch.',

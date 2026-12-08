@@ -27,6 +27,7 @@
 
 import { ApiError, apiClient } from './client'
 import type {
+  ConsentAction,
   CreateInviteRequest,
   DelegatablePlatform,
   DelegationErrorCode,
@@ -244,6 +245,44 @@ interface ConsentUrlResponse {
   auth_url: string
 }
 
+/**
+ * Current stream info for one source, as GET/PATCH channel-info return it.
+ * `category_id`/`category_name` are empty on YouTube (no game category there);
+ * `description` is YouTube-only (the live broadcast's snippet description).
+ */
+export interface ChannelInfo {
+  platform: ModerationPlatform
+  channel_id: string
+  title: string
+  category_id?: string
+  category_name?: string
+  language?: string
+  description?: string
+  /** Dispatch outcome; informational (1 = performed, 0 = dry-run fallback). */
+  outcome?: number
+}
+
+/** Body for PATCH channel-info. Every field optional; empty body is a 422. */
+export interface ChannelInfoUpdateRequest {
+  title?: string
+  category_id?: string
+  language?: string
+  description?: string
+}
+
+/** One category-search hit (Twitch and Kick only; YouTube has no categories). */
+export interface ChannelInfoCategory {
+  id: string
+  name: string
+  box_art_url?: string
+}
+
+export interface ChannelInfoCategoryList {
+  platform: ModerationPlatform
+  query: string
+  categories: ChannelInfoCategory[]
+}
+
 export const moderationApi = {
   getCapabilities(overlayId: string): Promise<ModerationCapabilities> {
     return apiClient.get<ModerationCapabilities>(
@@ -257,7 +296,7 @@ export const moderationApi = {
    * auth-service (which applies its own JWT); the caller redirects the browser to the
    * returned auth_url. Twitch-only in Phase 1.
    */
-  async getTwitchConsentUrl(overlayId: string, actions: ModerationAction[]): Promise<string> {
+  async getTwitchConsentUrl(overlayId: string, actions: ConsentAction[]): Promise<string> {
     const res = await apiClient.get<ConsentUrlResponse>(
       `/api/v1/auth/twitch/moderation/${overlayId}?actions=${actions.join(',')}`
     )
@@ -302,7 +341,7 @@ export const moderationApi = {
    * `moderation:chat_message:manage` for single-message delete — and auth-service asks
    * for exactly the scopes the requested actions need (ADR-0017, least privilege).
    */
-  async getKickConsentUrl(overlayId: string, actions: ModerationAction[]): Promise<string> {
+  async getKickConsentUrl(overlayId: string, actions: ConsentAction[]): Promise<string> {
     const res = await apiClient.get<ConsentUrlResponse>(
       `/api/v1/auth/kick/moderation/${overlayId}?actions=${actions.join(',')}`
     )
@@ -315,7 +354,7 @@ export const moderationApi = {
    * type — and it is re-added only via this opt-in flow (ADR-0017 amends ADR-0012). Delete and
    * unban are unavailable on YouTube for want of a usable id, not a scope.
    */
-  async getYouTubeConsentUrl(overlayId: string, actions: ModerationAction[]): Promise<string> {
+  async getYouTubeConsentUrl(overlayId: string, actions: ConsentAction[]): Promise<string> {
     const res = await apiClient.get<ConsentUrlResponse>(
       `/api/v1/auth/youtube/moderation/${overlayId}?actions=${actions.join(',')}`
     )
@@ -366,6 +405,54 @@ export const moderationApi = {
       `/api/v1/moderation/overlays/${overlayId}/youtube/rediscover`,
       {},
       idempotencyHeader()
+    )
+  },
+
+  // --- Stream info editing (ADR-0095) ---------------------------------------
+  // Owner-credential by construction: no platform offers a delegated channel-edit
+  // scope, so every call here acts with the streamer's stored token while the
+  // caller (owner or a channel_info-granted moderator) is the audited actor.
+
+  /**
+   * The current stream title, category and platform extras for one source.
+   * `outcome` mirrors the dispatch outcome; informational only.
+   */
+  getChannelInfo(overlayId: string, platform: string, channelId: string): Promise<ChannelInfo> {
+    const q = new URLSearchParams({ platform, channel_id: channelId })
+    return apiClient.get<ChannelInfo>(`/api/v1/moderation/overlays/${overlayId}/channel-info?${q}`)
+  },
+
+  /**
+   * Change the stream title and/or category. Fields the platform cannot set are
+   * rejected server-side with 422 `unsupported_field` - never send them blindly:
+   * a fan-out that silently dropped a field would pretend it applied everywhere.
+   */
+  updateChannelInfo(
+    overlayId: string,
+    platform: string,
+    channelId: string,
+    body: ChannelInfoUpdateRequest
+  ): Promise<ChannelInfo> {
+    const q = new URLSearchParams({ platform, channel_id: channelId })
+    return apiClient.patch<ChannelInfo>(
+      `/api/v1/moderation/overlays/${overlayId}/channel-info?${q}`,
+      body
+    )
+  },
+
+  /**
+   * Category search for the autocomplete field. Twitch and Kick only: YouTube
+   * has no game-category search, and the endpoint answers 422 there.
+   */
+  searchChannelInfoCategories(
+    overlayId: string,
+    platform: string,
+    channelId: string,
+    query: string
+  ): Promise<ChannelInfoCategoryList> {
+    const params = new URLSearchParams({ platform, channel_id: channelId, query })
+    return apiClient.get<ChannelInfoCategoryList>(
+      `/api/v1/moderation/overlays/${overlayId}/channel-info/categories?${params}`
     )
   },
 

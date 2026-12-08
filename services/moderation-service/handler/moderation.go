@@ -166,17 +166,20 @@ func (OpenGate) DelegationEnabled(context.Context, string) (bool, error) { retur
 
 // Handler serves the moderation endpoints.
 type Handler struct {
-	repo       Authorizer
-	pub        DeletionEmitter
-	audit      Recorder
-	scopes     ScopeChecker
-	send       SendChecker
-	modLog     ModLogChecker
-	adBreaks   AdBreaksChecker
-	dispatch   Dispatcher
-	gate       FeatureGate
-	rediscover RediscoverPublisher // optional; nil = YouTube rediscovery unavailable
-	logger     *zap.Logger
+	repo         Authorizer
+	pub          DeletionEmitter
+	audit        Recorder
+	scopes       ScopeChecker
+	send         SendChecker
+	modLog       ModLogChecker
+	adBreaks     AdBreaksChecker
+	dispatch     Dispatcher
+	gate         FeatureGate
+	rediscover   RediscoverPublisher // optional; nil = YouTube rediscovery unavailable
+	chinfo       models.ChannelInfoDispatcher
+	chinfoScopes models.ChannelInfoScopeChecker
+	chinfoGate   models.ChannelInfoGate
+	logger       *zap.Logger
 }
 
 // New creates a moderation Handler. The feature gate defaults to OpenGate (always
@@ -185,8 +188,24 @@ func New(repo Authorizer, pub DeletionEmitter, rec Recorder, scopes ScopeChecker
 	return &Handler{
 		repo: repo, pub: pub, audit: rec, scopes: scopes, send: NoSendChecker{},
 		modLog: NoModLogChecker{}, adBreaks: NoAdBreaksChecker{}, dispatch: dispatch, gate: OpenGate{}, logger: logger,
+		chinfo: models.NoChannelInfoDispatcher{}, chinfoScopes: models.NoChannelInfoScopeChecker{},
+		chinfoGate: models.OpenChannelInfoGate{},
 	}
 }
+
+// SetChannelInfoDispatcher overrides the channel-info dispatcher (defaults to
+// NoChannelInfoDispatcher, which reports nothing editable). Call once at startup before
+// serving (ADR-0095).
+func (h *Handler) SetChannelInfoDispatcher(d models.ChannelInfoDispatcher) { h.chinfo = d }
+
+// SetChannelInfoScopeChecker overrides the channel-info capability checker (defaults to
+// NoChannelInfoScopeChecker, which reports nothing editable). Call once at startup before
+// serving.
+func (h *Handler) SetChannelInfoScopeChecker(s models.ChannelInfoScopeChecker) { h.chinfoScopes = s }
+
+// SetChannelInfoGate overrides the channel-info feature gate (defaults to
+// OpenChannelInfoGate). Call once at startup before serving.
+func (h *Handler) SetChannelInfoGate(g models.ChannelInfoGate) { h.chinfoGate = g }
 
 // SetFeatureGate overrides the moderation feature gate (ADR-0008). Call once at
 // startup before serving; the default is OpenGate.
@@ -430,6 +449,14 @@ func (h *Handler) HandleCapabilities(c *gin.Context) {
 		CanModerate: enabled,
 		Sources:     make([]models.SourceCapability, 0, len(sources)),
 	}
+	// The channel-info gate is keyed on the overlay OWNER like every other moderation gate
+	// (ADR-0095): a premium streamer's moderators get the feature for free, decided by the
+	// grant's channel_info flag, not by their own plan.
+	chinfoEnabled, chinfoErr := h.chinfoGate.ChannelInfoEnabled(ctx, access.OwnerUserID)
+	if chinfoErr != nil {
+		h.logger.Warn("capabilities: channel-info gate check failed; treating as disabled", zap.Error(chinfoErr))
+	}
+	caps.ChannelInfoEnabled = chinfoEnabled && chinfoErr == nil
 	if access.IsOwner() {
 		caps.ModLogGranted = h.ownerTwitchGrant(ctx, cl.userID, sources, "mod-log", h.modLog.ModLogGranted)
 		caps.AdBreaksGranted = h.ownerTwitchGrant(ctx, cl.userID, sources, "ad-break", h.adBreaks.AdBreaksGranted)
@@ -439,10 +466,10 @@ func (h *Handler) HandleCapabilities(c *gin.Context) {
 	}
 	for _, s := range sources {
 		if access.IsOwner() {
-			caps.Sources = append(caps.Sources, h.capabilityFor(ctx, cl.userID, s))
+			caps.Sources = append(caps.Sources, h.capabilityFor(ctx, cl.userID, caps.ChannelInfoEnabled, s))
 			continue
 		}
-		caps.Sources = append(caps.Sources, h.delegatedCapabilityFor(ctx, cl.userID, access, s))
+		caps.Sources = append(caps.Sources, h.delegatedCapabilityFor(ctx, cl.userID, access, caps.ChannelInfoEnabled, s))
 	}
 	c.JSON(http.StatusOK, caps)
 }
@@ -494,13 +521,25 @@ func (h *Handler) gateOpenFor(ctx context.Context, access repository.OverlayAcce
 // account for that platform (only the moderator can clear that). Chat-send is never reported —
 // moderators get no send in v1, and it is a distinct, higher-trust capability.
 func (h *Handler) delegatedCapabilityFor(
-	ctx context.Context, userID string, access repository.OverlayAccess, s repository.Source,
+	ctx context.Context, userID string, access repository.OverlayAccess, chinfoEnabled bool, s repository.Source,
 ) models.SourceCapability {
 	sc := models.SourceCapability{
 		Platform:    s.Platform,
 		ChannelID:   s.ChannelID,
 		ChannelName: s.ChannelName,
 		Actions:     []models.Action{},
+	}
+	// Channel-info rides on the OWNER's credential (ADR-0095), so the moderator's own
+	// connected account is irrelevant to it. What gates it here is the grant's channel_info
+	// flag (a separate column, deliberately not an action) plus the owner-keyed feature gate
+	// passed in by the caller.
+	if chinfoEnabled && access.ChannelInfo {
+		if ok, err := h.chinfoScopes.CanEditChannelInfo(ctx, access.OwnerUserID, s.Platform, s.ChannelID); err != nil {
+			h.logger.Warn("capabilities: channel-info scope check failed; treating as not editable",
+				zap.String("platform", s.Platform), zap.Error(err))
+		} else {
+			sc.CanEditChannelInfo = ok
+		}
 	}
 	if !models.PlatformSupported(s.Platform) {
 		sc.Reason = models.ReasonUnsupportedPlatform
@@ -606,12 +645,24 @@ func (h *Handler) discordDelegatedCapabilityFor(
 // capabilityFor computes one source's capability: unsupported platforms (TikTok) are
 // reported as such; supported platforms are moderatable only for the actions whose
 // OAuth scopes the owner has granted (else missing_scope, prompting opt-in re-consent).
-func (h *Handler) capabilityFor(ctx context.Context, userID string, s repository.Source) models.SourceCapability {
+func (h *Handler) capabilityFor(ctx context.Context, userID string, chinfoEnabled bool, s repository.Source) models.SourceCapability {
 	sc := models.SourceCapability{
 		Platform:    s.Platform,
 		ChannelID:   s.ChannelID,
 		ChannelName: s.ChannelName,
 		Actions:     []models.Action{},
+	}
+	// can_edit_channel_info is a SEPARATE capability (ADR-0095): a different OAuth scope,
+	// running with the owner's credential, behind its own feature gate. Computed up front
+	// like can_send so a source can be editable without any moderation action granted.
+	// A check failure degrades to not-editable.
+	if chinfoEnabled {
+		if ok, err := h.chinfoScopes.CanEditChannelInfo(ctx, userID, s.Platform, s.ChannelID); err != nil {
+			h.logger.Warn("capabilities: channel-info scope check failed; treating as not editable",
+				zap.String("platform", s.Platform), zap.Error(err))
+		} else {
+			sc.CanEditChannelInfo = ok
+		}
 	}
 	if !models.PlatformSupported(s.Platform) {
 		sc.Reason = models.ReasonUnsupportedPlatform

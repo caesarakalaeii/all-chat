@@ -27,6 +27,11 @@ const (
 	ActionTimeout Action = "timeout" // remove a user's messages for a duration
 	ActionBan     Action = "ban"     // permanently remove a user
 	ActionUnban   Action = "unban"   // lift a ban/timeout
+	// ActionChannelInfo is the audit-row action name for stream-info edits (ADR-0095). It
+	// is deliberately NOT in DelegatableActions: the moderator's own consent screen must
+	// never request its scopes, because no platform offers a delegated channel-editing
+	// grant — the write runs with the streamer's credential instead.
+	ActionChannelInfo Action = "channel_info"
 )
 
 // Reasons explaining why a source is not (currently) moderatable.
@@ -535,9 +540,14 @@ type SourceCapability struct {
 	Moderatable bool   `json:"moderatable"`
 	// CanSend reports whether the owner can send chat to this source from the monitor
 	// view (the chat-send scope is granted). Independent of Moderatable/Actions.
-	CanSend bool     `json:"can_send"`
-	Reason  string   `json:"reason,omitempty"`
-	Actions []Action `json:"actions"`
+	CanSend bool `json:"can_send"`
+	// CanEditChannelInfo reports whether the caller's path can edit this source's stream
+	// info (title/category; ADR-0095). For an owner that is their credential's scope; for a
+	// delegated moderator it additionally requires the grant's channel_info flag. A lookup
+	// failure degrades to false, same rule as CanSend.
+	CanEditChannelInfo bool     `json:"can_edit_channel_info"`
+	Reason             string   `json:"reason,omitempty"`
+	Actions            []Action `json:"actions"`
 }
 
 // Capabilities is the response of the capabilities endpoint: which role the caller holds on the
@@ -575,8 +585,12 @@ type Capabilities struct {
 	// AdBreaksGranted reports whether the OWNER's Twitch credential already holds
 	// channel:read:ads, so the monitor stops offering the ad break opt-in. Same safe-answer
 	// rule as ModLogGranted: false means "offer it".
-	AdBreaksGranted bool               `json:"ad_breaks_granted"`
-	Sources         []SourceCapability `json:"sources"`
+	AdBreaksGranted bool `json:"ad_breaks_granted"`
+	// ChannelInfoEnabled reports whether the channel-info feature gate (ADR-0008, ADR-0095)
+	// is open for the overlay OWNER — the same owner-keyed rule as Enabled. False is the
+	// safe answer and covers a moderator, a caller with no role, and any gate-lookup failure.
+	ChannelInfoEnabled bool               `json:"channel_info_enabled"`
+	Sources            []SourceCapability `json:"sources"`
 }
 
 // ActionsForModeratorScopes maps a delegated moderator's OWN granted scopes to the actions they

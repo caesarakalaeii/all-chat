@@ -437,6 +437,9 @@ export const marketing: LocaleNamespace<'marketing'> = {
     moderatorsTitle: 'Faites-vous aider par vos modérateurs',
     moderatorsBody:
       "Confiez la vue moniteur aux modérateurs en qui vous avez déjà confiance. Ils agissent avec leurs propres comptes de plateforme : Twitch, YouTube et Kick vérifient donc leur rôle de modérateur à chaque action, et ils n'ont jamais besoin de leur propre formule.",
+    streamInfoTitle: 'Modification des infos du stream',
+    streamInfoBody:
+      'Modifie le titre et la catégorie de ton stream depuis la vue moniteur. Titre et catégorie complets sur Twitch et Kick ; sur YouTube le titre et la description du direct. Attribuable par modératrice dans Moderators.',
     ttsTitle: 'Synthèse vocale ElevenLabs',
     ttsBody:
       'Faites lire le chat à voix haute par des voix ElevenLabs de haute qualité, avec un contrôle total de la priorité et de la prononciation.',

@@ -202,7 +202,8 @@ func setupTestRepo(t *testing.T) (*Repository, func()) {
 			revoked_at TIMESTAMP,
 			revoked_by UUID,
 			suspended_at TIMESTAMP,
-			last_action_at TIMESTAMP
+			last_action_at TIMESTAMP,
+			channel_info BOOLEAN NOT NULL DEFAULT FALSE
 		);
 		CREATE UNIQUE INDEX uq_overlay_moderators_live
 			ON overlay_moderators (overlay_id, moderator_user_id)
