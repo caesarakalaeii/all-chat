@@ -88,10 +88,14 @@ type DiscoveryState struct {
 	StreamMatch       string // Match term for title_match
 	PinnedVideoID     string // Tried before the channel browse on every attempt
 	VerticalCompanion string // innertube.CompanionAuto/On/Off
-	StartedAt         time.Time
-	Attempts          int
-	CancelFunc        context.CancelFunc
-	ResetBackoffChan  chan struct{} // Signal to reset backoff when other platforms go live
+	// pinEnded records that YouTube reported PinnedVideoID's stream as finished.
+	// The pin itself is left alone: it is the configured value syncSources compares
+	// against to detect a change. Only this loop's use of it stops.
+	pinEnded         bool
+	StartedAt        time.Time
+	Attempts         int
+	CancelFunc       context.CancelFunc
+	ResetBackoffChan chan struct{} // Signal to reset backoff when other platforms go live
 	// LastBackoffReset is when a cross-platform event last restarted the
 	// aggressive phase. Zero means never. See acceptBackoffReset.
 	LastBackoffReset time.Time
@@ -136,6 +140,13 @@ type Manager struct {
 	pins map[string]string
 	// pinProbedAt throttles probing a pin while the channel polls another video.
 	pinProbedAt map[string]time.Time
+	// discoverySince is when discovery for a channel first started, carried across
+	// the cancel/restart cycles a flapping overlay causes. maxDiscoveryDuration is
+	// measured from here rather than from the current loop's StartedAt, because a
+	// loop that is restarted more often than once an hour would otherwise never
+	// reach the give-up cap and would scrape YouTube forever. Cleared when the
+	// channel stops being discovered for a reason other than a restart.
+	discoverySince map[string]time.Time
 	// companionProbedAt throttles looking for a vertical companion while polling.
 	companionProbedAt map[string]time.Time
 
@@ -205,6 +216,7 @@ func NewManager(
 		channelConnectedOverlays: make(map[string]map[string]struct{}),
 		pins:                     make(map[string]string),
 		pinProbedAt:              make(map[string]time.Time),
+		discoverySince:           make(map[string]time.Time),
 		companionProbedAt:        make(map[string]time.Time),
 		gaveUpDiscovery:          make(map[string]map[string]struct{}),
 		demandStopTimers:         make(map[string]*time.Timer),
@@ -355,6 +367,16 @@ func (m *Manager) startAsyncDiscovery(channelID, overlayID string, opts Discover
 	// concurrent caller observes it as in-progress and bails out.
 	m.discovering[channelID] = state
 
+	// Inherit the give-up deadline from an earlier loop for this channel, so a
+	// restart (demand flap, pin change) continues the hour rather than beginning
+	// a new one. Without this the cap is unreachable for any channel restarted
+	// more often than maxDiscoveryDuration.
+	if since, ok := m.discoverySince[channelID]; ok {
+		state.StartedAt = since
+	} else {
+		m.discoverySince[channelID] = state.StartedAt
+	}
+
 	m.mu.Unlock()
 
 	// Jitter to avoid thundering-herd on YouTube watch page when many channels start simultaneously
@@ -496,7 +518,15 @@ func (m *Manager) discoveryLoop(ctx context.Context, state *DiscoveryState) {
 		// A pinned video is polled by id because the channel browse never lists an
 		// unlisted stream. It is cached before startPoller so a non-leader replica's
 		// syncSources finds its leader key and stays out of discovery.
-		if pin := state.PinnedVideoID; pin != "" {
+		//
+		// The pin stops being tried once YouTube reports its stream has ended,
+		// because that verdict does not change: re-probing it on every attempt
+		// doubles our request rate against YouTube for as long as the channel stays
+		// offline, which is what tripped AllChatYouTubeDiscoveryRetryStorm. Every
+		// other failure (429, network, a stream that has not started yet) may clear,
+		// so the pin is kept and retried -- that is the case the pin-first path
+		// exists for.
+		if pin := state.PinnedVideoID; pin != "" && !state.pinEnded {
 			if err := m.repository.SetChannelVideoMapping(ctx, state.ChannelID, pin); err != nil {
 				m.logger.Warn("Failed to cache pinned video ID",
 					zap.String("channel_id", state.ChannelID),
@@ -516,9 +546,11 @@ func (m *Manager) discoveryLoop(ctx context.Context, state *DiscoveryState) {
 				state.CancelFunc()
 				return
 			}
+			state.pinEnded = errors.Is(err, innertube.ErrStreamEnded)
 			m.logger.Info("Pinned video not pollable, falling back to channel browse",
 				zap.String("channel_id", state.ChannelID),
 				zap.String("video_id", pin),
+				zap.Bool("pin_ended", state.pinEnded),
 				zap.Error(err),
 			)
 		}
@@ -736,6 +768,7 @@ func (m *Manager) giveUpDiscovery(state *DiscoveryState) {
 	// window in which the channel looks idle to a concurrent periodic sync.
 	m.markDiscoveryGaveUp(state.ChannelID, state.OverlayID)
 	m.cleanupDiscoveryState(state)
+	m.clearDiscoveryDeadline(state.ChannelID)
 
 	if state.CancelFunc != nil {
 		state.CancelFunc()
@@ -749,6 +782,17 @@ func (m *Manager) markDiscoveryGaveUp(channelID, overlayID string) {
 	m.gaveUpMu.Lock()
 	defer m.gaveUpMu.Unlock()
 	m.gaveUpDiscovery[channelID] = map[string]struct{}{overlayID: {}}
+}
+
+// clearDiscoveryDeadline forgets when discovery for a channel first started, so
+// the next one begins a fresh maxDiscoveryDuration. Called wherever discovery
+// ends for a reason other than a restart: it found a stream, it gave up, or the
+// channel was stopped. A restart deliberately does not call this — inheriting the
+// deadline is what keeps the give-up cap reachable.
+func (m *Manager) clearDiscoveryDeadline(channelID string) {
+	m.mu.Lock()
+	delete(m.discoverySince, channelID)
+	m.mu.Unlock()
 }
 
 // hasDiscoveryGivenUp reports whether discovery for a channel is parked awaiting
@@ -765,8 +809,8 @@ func (m *Manager) hasDiscoveryGivenUp(channelID string) bool {
 // on any overlay showing the channel wakes it, not just the one discovery ran for.
 func (m *Manager) updateParkedOverlays(channelID string, overlayIDs []string) bool {
 	m.gaveUpMu.Lock()
-	defer m.gaveUpMu.Unlock()
 	if _, parked := m.gaveUpDiscovery[channelID]; !parked {
+		m.gaveUpMu.Unlock()
 		return false
 	}
 	overlays := make(map[string]struct{}, len(overlayIDs))
@@ -774,6 +818,12 @@ func (m *Manager) updateParkedOverlays(channelID string, overlayIDs []string) bo
 		overlays[id] = struct{}{}
 	}
 	m.gaveUpDiscovery[channelID] = overlays
+	m.gaveUpMu.Unlock()
+
+	// The channel is already past its give-up window, so keeping the expired
+	// deadline would leave a resumed discovery with none: giveUpDiscovery would
+	// fire on the first attempt. Clear it so the resync starts a fresh window.
+	m.clearDiscoveryDeadline(channelID)
 	return true
 }
 
@@ -783,15 +833,24 @@ func (m *Manager) updateParkedOverlays(channelID string, overlayIDs []string) bo
 // that stays continuously demanded keeps its marker — that is the "wait for a
 // refresh" behaviour for a streamer who is simply offline for a long time.
 func (m *Manager) clearGaveUpForDemandChanges(prev, demanded map[string]bool) {
+	var refreshed []string
 	m.gaveUpMu.Lock()
-	defer m.gaveUpMu.Unlock()
 	for ch := range m.gaveUpDiscovery {
 		// Indexing a nil map yields false, so this is safe when either side is nil.
 		if prev[ch] != demanded[ch] {
 			delete(m.gaveUpDiscovery, ch)
+			refreshed = append(refreshed, ch)
 			m.logger.Info("Demand change detected, clearing discovery give-up marker",
 				zap.String("channel_id", ch))
 		}
+	}
+	m.gaveUpMu.Unlock()
+
+	// An un-parked channel starts its give-up window again: this is the explicit
+	// refresh the cap waits for, not the restart churn the window exists to
+	// survive. Done outside gaveUpMu because it takes m.mu.
+	for _, ch := range refreshed {
+		m.clearDiscoveryDeadline(ch)
 	}
 }
 
@@ -802,13 +861,21 @@ func (m *Manager) clearGaveUpForDemandChanges(prev, demanded map[string]bool) {
 // never produces the demand change that would otherwise resume discovery.
 func (m *Manager) resumeParkedForOverlay(overlayID string) []string {
 	m.gaveUpMu.Lock()
-	defer m.gaveUpMu.Unlock()
 	var resumed []string
 	for ch, overlays := range m.gaveUpDiscovery {
 		if _, ok := overlays[overlayID]; ok {
 			delete(m.gaveUpDiscovery, ch)
 			resumed = append(resumed, ch)
 		}
+	}
+	m.gaveUpMu.Unlock()
+
+	// A resumed discovery is the explicit refresh the give-up cap waits for, so
+	// it starts a fresh window rather than inheriting the one that ran out
+	// before the park. Same treatment clearGaveUpForDemandChanges gives a
+	// demand-change refresh; it takes m.mu, hence outside gaveUpMu.
+	for _, ch := range resumed {
+		m.clearDiscoveryDeadline(ch)
 	}
 	return resumed
 }
@@ -962,7 +1029,9 @@ func (m *Manager) startStreamPoller(ctx context.Context, channelID, videoID, ove
 		// cache so discovery will find the new live stream instead of retrying the ended one.
 		// For transient errors (429, network), keep the cache so we retry the same video.
 		errStr := err.Error()
-		if strings.Contains(errStr, "stream may have ended") || strings.Contains(errStr, "isReplay") {
+		if errors.Is(err, innertube.ErrStreamEnded) ||
+			strings.Contains(errStr, "stream may have ended") ||
+			strings.Contains(errStr, "isReplay") {
 			if delErr := m.repository.DeleteChannelVideoMapping(ctx, channelID); delErr != nil {
 				m.logger.Warn("Failed to clear stale video mapping", zap.Error(delErr))
 			}
@@ -1016,6 +1085,12 @@ func (m *Manager) startStreamPoller(ctx context.Context, channelID, videoID, ove
 	}
 	m.activeStreams[videoID] = stream
 	m.pollers[videoID] = p
+
+	// Discovery for this channel is over: a poller is running. Forget the start
+	// time so the next discovery, whenever the stream ends, gets a fresh
+	// maxDiscoveryDuration. Safe to touch directly — m.mu is held for this whole
+	// function, which is why clearDiscoveryDeadline (which takes it) is not used.
+	delete(m.discoverySince, channelID)
 
 	// Subscriber alerts share the chat poller's lifecycle: quota is spent only
 	// while the stream is live on this leader.
@@ -1367,6 +1442,12 @@ func (m *Manager) stopChannel(channelID string, clearCache bool) {
 	m.gaveUpMu.Lock()
 	delete(m.gaveUpDiscovery, channelID)
 	m.gaveUpMu.Unlock()
+
+	// A deliberate stop ends this round of discovery, so the next one starts a
+	// fresh give-up window. This covers a pin change, which is a configuration
+	// change by the streamer and deserves the full hour, and a channel handed to
+	// the official-API listener.
+	m.clearDiscoveryDeadline(channelID)
 
 	if !clearCache {
 		return

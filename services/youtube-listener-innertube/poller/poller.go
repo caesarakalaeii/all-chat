@@ -18,6 +18,7 @@ package poller
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -488,7 +489,9 @@ func (p *Poller) poll() {
 				// If the error indicates the stream ended (no liveChatRenderer),
 				// treat it as offline rather than continuing to poll forever.
 				errStr := err.Error()
-				if strings.Contains(errStr, "stream may have ended") || strings.Contains(errStr, "isReplay") {
+				if errors.Is(err, innertube.ErrStreamEnded) ||
+					strings.Contains(errStr, "stream may have ended") ||
+					strings.Contains(errStr, "isReplay") {
 					p.logger.Info("Stream ended during stale-continuation refresh",
 						zap.String("channel_id", p.channelID),
 						zap.String("video_id", p.videoID),
