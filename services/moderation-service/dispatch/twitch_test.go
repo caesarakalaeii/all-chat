@@ -18,6 +18,7 @@ package dispatch
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -107,6 +108,12 @@ type fakeAPI struct {
 	target      string
 	msgID       string
 	duration    int
+
+	// channel-info leg (ADR-0095): payload served by GetChannel/SearchCategories and the
+	// arguments UpdateChannel received.
+	chinfoPayload json.RawMessage
+	chinfoQuery   string
+	chinfoUpdate  map[string]any
 }
 
 func (f *fakeAPI) next(token, broadcaster, moderator string) error {
@@ -252,3 +259,47 @@ func TestDispatch_ProactiveRefreshNearExpiry(t *testing.T) {
 type assertErr string
 
 func (e assertErr) Error() string { return string(e) }
+
+// --- channel-info leg (ADR-0095): the owner's credential performs the call ---
+
+func (f *fakeAPI) GetChannel(_ context.Context, token, broadcasterID string) (json.RawMessage, error) {
+	f.tokensSeen = append(f.tokensSeen, token)
+	f.broadcaster, f.method = broadcasterID, "getchannel"
+	if f.calls < len(f.results) {
+		err := f.results[f.calls]
+		f.calls++
+		if err != nil {
+			return nil, err
+		}
+	}
+	if f.chinfoPayload != nil {
+		return f.chinfoPayload, nil
+	}
+	return json.RawMessage(`{"data":[{"title":"Current title","game_id":"509658","game_name":"Just Chatting","broadcaster_language":"en"}]}`), nil
+}
+
+func (f *fakeAPI) UpdateChannel(_ context.Context, token, broadcasterID string, title, categoryID, language *string) error {
+	f.method = "updatechannel"
+	f.broadcaster = broadcasterID
+	f.tokensSeen = append(f.tokensSeen, token)
+	f.chinfoUpdate = map[string]any{
+		"title": title, "category_id": categoryID, "language": language,
+	}
+	if f.calls < len(f.results) {
+		err := f.results[f.calls]
+		f.calls++
+		return err
+	}
+	f.calls++
+	return nil
+}
+
+func (f *fakeAPI) SearchCategories(_ context.Context, token, query string) (json.RawMessage, error) {
+	f.method = "searchcategories"
+	f.tokensSeen = append(f.tokensSeen, token)
+	f.chinfoQuery = query
+	if f.chinfoPayload != nil {
+		return f.chinfoPayload, nil
+	}
+	return json.RawMessage(`{"data":[{"id":"509658","name":"Just Chatting","box_art_url":"https://x/box.jpg"}]}`), nil
+}
