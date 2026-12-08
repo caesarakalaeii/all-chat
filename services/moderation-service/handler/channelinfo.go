@@ -61,7 +61,7 @@ func (h *Handler) HandleGetChannelInfo(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "missing user context"})
 		return
 	}
-	platform, channelID, ok := h.channelInfoAuthorize(c, cl, models.ChannelInfoFieldTitle)
+	platform, channelID, ok := h.channelInfoAuthorize(c, &cl, models.ChannelInfoFieldTitle)
 	if !ok {
 		return
 	}
@@ -88,7 +88,7 @@ func (h *Handler) HandlePatchChannelInfo(c *gin.Context) {
 		return
 	}
 	// Authorize against the broadest field first; per-field refusals happen after binding.
-	platform, channelID, ok := h.channelInfoAuthorize(c, cl, models.ChannelInfoFieldTitle)
+	platform, channelID, ok := h.channelInfoAuthorize(c, &cl, models.ChannelInfoFieldTitle)
 	if !ok {
 		return
 	}
@@ -109,7 +109,7 @@ func (h *Handler) HandleSearchChannelInfoCategories(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "missing user context"})
 		return
 	}
-	platform, channelID, ok := h.channelInfoAuthorize(c, cl, models.ChannelInfoFieldTitle)
+	platform, channelID, ok := h.channelInfoAuthorize(c, &cl, models.ChannelInfoFieldTitle)
 	if !ok {
 		return
 	}
@@ -133,7 +133,7 @@ func (h *Handler) HandleSearchChannelInfoCategories(c *gin.Context) {
 
 // channelInfoAuthorize runs the shared checks for every channel-info endpoint and returns
 // the platform + channel id. On failure the response is already written and ok is false.
-func (h *Handler) channelInfoAuthorize(c *gin.Context, cl caller, field models.ChannelInfoField) (string, string, bool) {
+func (h *Handler) channelInfoAuthorize(c *gin.Context, cl *caller, field models.ChannelInfoField) (string, string, bool) {
 	ctx := c.Request.Context()
 	platform := c.Query("platform")
 	channelID := c.Query("channel_id")
@@ -141,7 +141,7 @@ func (h *Handler) channelInfoAuthorize(c *gin.Context, cl caller, field models.C
 	access, err := h.repo.ResolveOverlayAccess(ctx, cl.overlayID, cl.userID)
 	switch {
 	case errors.Is(err, repository.ErrOverlayNotFound):
-		h.denyUnauthorized(c, cl, "unknown_overlay")
+		h.denyUnauthorized(c, *cl, "unknown_overlay")
 		return "", "", false
 	case err != nil:
 		h.logger.Error("channel-info: access resolution failed", zap.Error(err))
@@ -150,7 +150,7 @@ func (h *Handler) channelInfoAuthorize(c *gin.Context, cl caller, field models.C
 	}
 	cl.access = access
 	if !access.Authorized() {
-		h.denyUnauthorized(c, cl, "no_role")
+		h.denyUnauthorized(c, *cl, "no_role")
 		return "", "", false
 	}
 
@@ -166,25 +166,25 @@ func (h *Handler) channelInfoAuthorize(c *gin.Context, cl caller, field models.C
 		if !access.IsOwner() {
 			msg = "this streamer's plan does not include stream info editing right now"
 		}
-		h.deny(c, cl, platform, channelID, models.ActionChannelInfo, http.StatusForbidden, msg)
+		h.deny(c, *cl, platform, channelID, models.ActionChannelInfo, http.StatusForbidden, msg)
 		return "", "", false
 	}
 
 	// A delegated moderator needs the grant's channel_info opt-in (migration 130). An owner
 	// does not: their own credential carries the scopes.
 	if !access.IsOwner() && !access.ChannelInfo {
-		h.deny(c, cl, platform, channelID, models.ActionChannelInfo, http.StatusForbidden,
+		h.deny(c, *cl, platform, channelID, models.ActionChannelInfo, http.StatusForbidden,
 			"the streamer has not given you stream info editing on this overlay")
 		return "", "", false
 	}
 
 	if !models.ChannelInfoPlatformSupported(platform) {
-		h.deny(c, cl, platform, channelID, models.ActionChannelInfo, http.StatusUnprocessableEntity,
+		h.deny(c, *cl, platform, channelID, models.ActionChannelInfo, http.StatusUnprocessableEntity,
 			"platform does not support stream info editing")
 		return "", "", false
 	}
 	if channelID == "" {
-		h.deny(c, cl, platform, channelID, models.ActionChannelInfo, http.StatusUnprocessableEntity,
+		h.deny(c, *cl, platform, channelID, models.ActionChannelInfo, http.StatusUnprocessableEntity,
 			"channel_id is required")
 		return "", "", false
 	}
@@ -197,7 +197,7 @@ func (h *Handler) channelInfoAuthorize(c *gin.Context, cl caller, field models.C
 		return "", "", false
 	}
 	if !moderatable {
-		h.deny(c, cl, platform, channelID, models.ActionChannelInfo, http.StatusUnprocessableEntity,
+		h.deny(c, *cl, platform, channelID, models.ActionChannelInfo, http.StatusUnprocessableEntity,
 			"channel is not a moderatable source on this overlay")
 		return "", "", false
 	}

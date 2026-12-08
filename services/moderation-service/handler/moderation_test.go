@@ -189,6 +189,9 @@ func newTestRouter(h *Handler, userID, impersonatedBy string) *gin.Engine {
 	api.POST("/overlays/:id/ban", h.HandleBan)
 	api.POST("/overlays/:id/unban", h.HandleUnban)
 	api.GET("/overlays/:id/capabilities", h.HandleCapabilities)
+	api.GET("/overlays/:id/channel-info", h.HandleGetChannelInfo)
+	api.PATCH("/overlays/:id/channel-info", h.HandlePatchChannelInfo)
+	api.GET("/overlays/:id/channel-info/categories", h.HandleSearchChannelInfoCategories)
 	return r
 }
 
