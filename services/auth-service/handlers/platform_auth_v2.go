@@ -471,7 +471,7 @@ func (h *PlatformAuthHandlerV2) HandleEnableModeration(platform oauth.Platform) 
 			return
 		}
 		if len(modScopes) == 0 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "no valid moderation actions; expected ?actions=delete,timeout,ban,unban,engagement,modlog,clip,bot,ads"})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "no valid moderation actions; expected ?actions=delete,timeout,ban,unban,engagement,modlog,clip,bot,ads,channel_info"})
 			return
 		}
 		// This opt-in is the unified "advanced controls" consent: a single re-consent
@@ -1498,6 +1498,9 @@ var preservableScopes = []string{
 	"moderation:chat_message:manage",                    // Kick delete grant — a SECOND, independently granted Kick scope
 	"chat:write",                                        // Kick chat-send grant (advanced-controls opt-in)
 	"https://www.googleapis.com/auth/youtube.force-ssl", // YouTube moderation grant (ADR-0017)
+	"channel:manage:broadcast",                          // Twitch channel-info grant (title/category editing, ADR-0095)
+	"channel:read",                                      // Kick channel-info read grant (ADR-0095)
+	"channel:write",                                     // Kick channel-info write grant (ADR-0095)
 	"moderator:read:blocked_terms",                      // Twitch moderation-log grant (mod + AutoMod event reading)
 	"moderator:read:chat_settings",                      // Twitch moderation-log grant
 	"moderator:read:unban_requests",                     // Twitch moderation-log grant

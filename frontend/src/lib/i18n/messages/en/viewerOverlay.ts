@@ -571,6 +571,24 @@ export const viewerOverlay = {
       "Discord's role hierarchy blocks this \u2014 your highest role has to sit above theirs",
     botMissingPermission:
       "The All-Chat bot wasn't given this Discord permission \u2014 ask the streamer to re-invite it",
+  streamInfoTitle: 'Stream info',
+  streamInfoTitleLabel: 'Stream title',
+  streamInfoTitlePlaceholder: 'What your stream is about right now',
+  streamInfoCategoryLabel: 'Category',
+  streamInfoCategoryPlaceholder: 'Search categories',
+  streamInfoApplyCategory: 'Apply category',
+  streamInfoDescriptionLabel: 'Description',
+  streamInfoNotEnabled: 'Stream info editing is not enabled for {platform} here yet.',
+  streamInfoEnableAction: 'Enable stream info editing',
+  streamInfoSaved: 'Stream info saved',
+  streamInfoSaveFailed: 'Could not save stream info',
+  streamInfoReauthNeeded: '{platform} needs you to re-authorize to change stream info',
+  streamInfoNotLive: 'YouTube reports the stream is not live, so the title could not be changed',
+  streamInfoRateLimited: 'Too many changes in a row, please wait a moment',
+  streamInfoPlatformFailed: '{platform} refused the change, please try again',
+  streamInfoSave: 'Save',
+  streamInfoSaving: 'Saving…',
+
   },
 
   // Dock mode (`?dock=1`): the monitor rendered as an OBS/Streamlabs custom

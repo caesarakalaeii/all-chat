@@ -60,6 +60,11 @@ import { DockNoticeBar } from '@/components/overlay/DockNoticeBar'
 import { DockOverflowMenu } from '@/components/overlay/DockOverflowMenu'
 import { DOCK_PANEL_ID, DockTabPicker } from '@/components/overlay/DockTabPicker'
 import { EngagementControls } from '@/components/overlay/EngagementControls'
+import {
+  StreamInfoEditor,
+  streamInfoSources,
+  type StreamInfoSource,
+} from '@/components/overlay/StreamInfoEditor'
 import { LayoutPicker } from '@/components/overlay/LayoutPicker'
 import { ObservabilitySummary } from '@/components/overlay/ObservabilitySummary'
 import { OverlayViewThemeToggle } from '@/components/overlay/OverlayViewThemeToggle'
@@ -388,13 +393,26 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
         }
         let url: string | null = null
         if (platform === 'twitch') {
-          url = await moderationApi.getTwitchConsentUrl(id, ['delete', 'timeout', 'ban', 'unban'])
+          url = await moderationApi.getTwitchConsentUrl(id, [
+            'delete',
+            'timeout',
+            'ban',
+            'unban',
+            'channel_info',
+          ])
         } else if (platform === 'kick') {
-          url = await moderationApi.getKickConsentUrl(id, ['delete', 'timeout', 'ban', 'unban'])
+          url = await moderationApi.getKickConsentUrl(id, [
+            'delete',
+            'timeout',
+            'ban',
+            'unban',
+            'channel_info',
+          ])
         } else if (platform === 'youtube') {
-          // Timeout and ban share one scope (force-ssl); delete and unban are unavailable on
-          // YouTube for want of a usable id, so asking for them would request nothing extra.
-          url = await moderationApi.getYouTubeConsentUrl(id, ['timeout', 'ban'])
+          // Timeout, ban and channel_info share one scope (force-ssl); delete and
+          // unban are unavailable on YouTube for want of a usable id, so asking for
+          // them would request nothing extra.
+          url = await moderationApi.getYouTubeConsentUrl(id, ['timeout', 'ban', 'channel_info'])
         }
         if (url) window.location.href = url
       } catch {
@@ -489,11 +507,23 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
       try {
         let url: string | null = null
         if (platform === 'kick') {
-          url = await moderationApi.getKickConsentUrl(id, ['delete', 'timeout', 'ban', 'unban'])
+          url = await moderationApi.getKickConsentUrl(id, [
+            'delete',
+            'timeout',
+            'ban',
+            'unban',
+            'channel_info',
+          ])
         } else if (platform === 'youtube') {
-          url = await moderationApi.getYouTubeConsentUrl(id, ['timeout', 'ban'])
+          url = await moderationApi.getYouTubeConsentUrl(id, ['timeout', 'ban', 'channel_info'])
         } else {
-          url = await moderationApi.getTwitchConsentUrl(id, ['delete', 'timeout', 'ban', 'unban'])
+          url = await moderationApi.getTwitchConsentUrl(id, [
+            'delete',
+            'timeout',
+            'ban',
+            'unban',
+            'channel_info',
+          ])
         }
         if (url) window.location.href = url
       } catch {
@@ -540,6 +570,14 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
     capabilities?.sources.forEach((s) => map.set(s.channel_id, s))
     return map
   }, [capabilities])
+
+  // Stream info (ADR-0095): one row per twitch/kick/youtube source, so the
+  // panel renders even while the gate or a scope is missing and can explain why.
+  const streamInfoRows = useMemo(
+    () => streamInfoSources(capabilities?.sources ?? []),
+    [capabilities]
+  )
+  const hasStreamInfoSource = streamInfoRows.length > 0
 
   // Sources the owner could moderate but hasn't granted the scope for.
   const missingScopeSources = useMemo(
@@ -1214,6 +1252,19 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
           in-tab overlay switch so a finished round + half-typed create form don't leak
           across overlays (L-C5). */}
       {isOwner && showEngagement && <EngagementControls key={id} overlayId={id} />}
+
+      {/* Stream info editor (ADR-0095). Mounted whenever the overlay carries a
+          twitch/kick/youtube source and a role exists: a source without the
+          capability still needs its row to explain why, and for the owner the
+          row carries the enable CTA. */}
+      {hasRole && hasStreamInfoSource && capabilities && (
+        <StreamInfoEditor
+          overlayId={id}
+          sources={streamInfoRows}
+          isOwner={isOwner}
+          onEnable={(platform) => void enableModeration(platform)}
+        />
+      )}
 
       {/* Chat | Activity. Two side-by-side columns are ~150px each at dock width,
           so the dock switches between them instead of splitting. Only the active

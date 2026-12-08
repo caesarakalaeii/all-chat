@@ -436,6 +436,8 @@ export const marketing: LocaleNamespace<'marketing'> = {
     moderatorsTitle: 'Deja que tus moderadores te ayuden',
     moderatorsBody:
       'Pasa la vista de monitor a los moderadores en los que ya confías. Actúan con sus propias cuentas de plataforma, así que Twitch, YouTube y Kick comprueban su rol de moderador en cada acción, y nunca necesitan un plan propio.',
+    streamInfoTitle: 'Edición de datos del directo',
+    streamInfoBody: 'Cambia el título y la categoría de tu directo desde la vista de monitor. Título y categoría completos en Twitch y Kick; en YouTube el título y la descripción del directo. Se concede por moderadora en Moderators.',
     ttsTitle: 'Texto a voz con ElevenLabs',
     ttsBody:
       'Lee el chat en voz alta con voces de ElevenLabs de alta calidad, con control total sobre la prioridad y la pronunciación.',

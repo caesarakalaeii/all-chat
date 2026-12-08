@@ -73,6 +73,7 @@ const softwareApplicationLd = {
     'Alert overlays with custom HTML, CSS and JavaScript',
     'Chat commands, keyword triggers and timers (chat bot)',
     'Moderation from the chat monitor (premium)',
+    'Stream info editing from the chat monitor (premium)',
     'Text-to-speech (premium)',
     'Browser extension for Chrome and Firefox',
     'Public developer WebSocket API',
