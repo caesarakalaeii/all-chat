@@ -444,9 +444,11 @@ Alerted on as `AllChatYouTubeDiscoveryRetryStorm`. A fresh loop briefly reaches
 duplicate loops or something forcing constant rediscovery.
 
 A cross-platform `stream.online` (another platform on the same overlay went live)
-restarts that aggressive phase, but at most once per `minBackoffResetInterval`
-(15m) per channel. A source that emits `stream.online` every few minutes would
-otherwise rewind the backoff ladder forever and hold one loop at ≈0.037/sec — the
+makes a running discovery loop retry at once, but it restarts the aggressive
+10s/20s/30s phase at most once per `minBackoffResetInterval` (15m) per channel,
+and it un-parks a channel whose discovery gave up. A source that emits
+`stream.online` every few minutes would otherwise rewind the backoff ladder
+forever and hold one loop at ≈0.037/sec — the
 cause of a past `AllChatYouTubeDiscoveryRetryStorm`. Look for "Cross-platform
 reset ignored for backoff" in the logs to see the suppression working.
 
