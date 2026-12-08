@@ -854,6 +854,11 @@ func main() {
 		protectedAPI.POST("/moderation/overlays/:id/timeout", proxyHandler.ForwardRequest)
 		protectedAPI.POST("/moderation/overlays/:id/ban", proxyHandler.ForwardRequest)
 		protectedAPI.POST("/moderation/overlays/:id/unban", proxyHandler.ForwardRequest)
+		// Stream title/category editing (ADR-0095). Authorization enforced in
+		// moderation-service, like every moderation route above.
+		protectedAPI.GET("/moderation/overlays/:id/channel-info", proxyHandler.ForwardRequest)
+		protectedAPI.PATCH("/moderation/overlays/:id/channel-info", proxyHandler.ForwardRequest)
+		protectedAPI.GET("/moderation/overlays/:id/channel-info/categories", proxyHandler.ForwardRequest)
 		// Owner-triggered YouTube stream re-discovery (served by moderation-service, but
 		// owner-gated only — not a premium moderation action). Recovers chat when YouTube
 		// keeps reporting an ended/crashed stream as live.

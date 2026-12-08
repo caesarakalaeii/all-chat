@@ -54,6 +54,10 @@ type OverlayAccess struct {
 	// Platforms are the grant's ENABLED platform legs. An absent row is a disabled leg
 	// (migration 080), so this list is the complete set — never a filter over a default.
 	Platforms []string
+	// ChannelInfo is the grant's per-moderator stream-info opt-in (migration 130,
+	// ADR-0095). Populated for RoleModerator only; an owner's authority is not derived
+	// from it (their credential carries the scopes).
+	ChannelInfo bool
 }
 
 // IsOwner reports whether the caller owns the overlay.
@@ -128,7 +132,8 @@ func (r *Repository) ResolveOverlayAccess(ctx context.Context, overlayID, caller
 		       COALESCE(m.actions, '{}'),
 		       ARRAY(SELECT p.platform
 		               FROM overlay_moderator_platforms p
-		              WHERE p.grant_id = m.id AND p.enabled)
+		              WHERE p.grant_id = m.id AND p.enabled),
+		       COALESCE(m.channel_info, FALSE)
 		FROM overlays o
 		JOIN users u ON u.id = o.user_id
 		LEFT JOIN overlay_moderators m
@@ -146,6 +151,7 @@ func (r *Repository) ResolveOverlayAccess(ctx context.Context, overlayID, caller
 		&access.GrantID,
 		&access.Actions,
 		&access.Platforms,
+		&access.ChannelInfo,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return OverlayAccess{}, ErrOverlayNotFound

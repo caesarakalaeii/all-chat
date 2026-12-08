@@ -43,6 +43,7 @@ import (
 	"github.com/caesar/all-chat/services/moderation-service/clients"
 	"github.com/caesar/all-chat/services/moderation-service/dispatch"
 	"github.com/caesar/all-chat/services/moderation-service/handler"
+	"github.com/caesar/all-chat/services/moderation-service/models"
 	"github.com/caesar/all-chat/services/moderation-service/publisher"
 	"github.com/caesar/all-chat/services/moderation-service/repository"
 	"github.com/caesar/all-chat/services/moderation-service/tokens"
@@ -132,6 +133,11 @@ func main() {
 	// sendCheckers parallels scopeCheckers: the same per-platform checker instances
 	// also report the chat-send capability (can_send) for the monitor view's send bar.
 	sendCheckers := map[string]handler.SendChecker{}
+	// chinfoDispatchers/chinfoCheckers parallel the moderation maps above for the
+	// stream title/category write-path (ADR-0095). A platform absent from both
+	// falls back to dry-run / not-editable the same way.
+	chinfoDispatchers := map[string]models.ChannelInfoDispatcher{}
+	chinfoCheckers := map[string]models.ChannelInfoScopeChecker{}
 
 	// Twitch (delete/timeout/ban/unban) needs the token cipher (to decrypt broadcaster
 	// tokens) AND the Twitch app credentials (Client-Id header + refresh grant).
@@ -154,6 +160,8 @@ func main() {
 		twitchScopes := tokens.NewTwitchScopeChecker(twitchSource)
 		scopeCheckers["twitch"] = twitchScopes
 		sendCheckers["twitch"] = twitchScopes
+		chinfoDispatchers["twitch"] = dispatch.NewTwitchChannelInfo(twitchSource, twitchClient, log)
+		chinfoCheckers["twitch"] = twitchScopes
 		// Same checker again for the mod-log opt-in: it reads the same broadcaster credential,
 		// asking whether the nine mod-log scopes are all present rather than which actions the
 		// scopes allow. Twitch-only, so there is no per-platform map to route through.
@@ -179,6 +187,8 @@ func main() {
 		dispatchers["kick"] = kickDispatcher
 		kickScopes := tokens.NewKickScopeChecker(kickSource)
 		scopeCheckers["kick"] = kickScopes
+		chinfoDispatchers["kick"] = dispatch.NewKickChannelInfo(kickSource, clients.NewKickClient(), log)
+		chinfoCheckers["kick"] = kickScopes
 		sendCheckers["kick"] = kickScopes
 		log.Info("Kick moderation enabled (delete/timeout/ban/unban, owner + delegated moderator)")
 	}
@@ -202,6 +212,8 @@ func main() {
 		dispatchers["youtube"] = ytDispatcher
 		ytScopes := tokens.NewYouTubeScopeChecker(ytSource)
 		scopeCheckers["youtube"] = ytScopes
+		chinfoDispatchers["youtube"] = dispatch.NewYouTubeChannelInfo(ytSource, clients.NewYouTubeClient(), clients.NewYouTubeLiveChatResolver(redisClient), ytQuota, log)
+		chinfoCheckers["youtube"] = ytScopes
 		sendCheckers["youtube"] = ytScopes
 		log.Info("YouTube moderation enabled (timeout/ban, owner + delegated moderator)")
 	}
@@ -240,6 +252,11 @@ func main() {
 	modHandler.SetFeatureGate(gate)
 	// Wire the chat-send capability checker so capabilities report can_send per source.
 	modHandler.SetSendChecker(handler.MultiSendChecker(sendCheckers))
+	// Wire the channel-info dispatcher/scope checker/gate so the stream title/category
+	// endpoints and capabilities report real state (ADR-0095).
+	modHandler.SetChannelInfoDispatcher(models.MultiChannelInfoDispatcher(chinfoDispatchers))
+	modHandler.SetChannelInfoScopeChecker(models.MultiChannelInfoScopeChecker(chinfoCheckers))
+	modHandler.SetChannelInfoGate(gate)
 	// Wire the mod-log grant checker so capabilities report mod_log_granted for the owner.
 	modHandler.SetModLogChecker(modLogChecker)
 	// Wire the ad break grant checker so capabilities report ad_breaks_granted for the owner.
@@ -290,6 +307,11 @@ func main() {
 	// Capabilities is ungated: owners outside the cohort still need it to learn the
 	// feature is gated (it reports enabled:false) so the dashboard shows the right UX.
 	api.GET("/overlays/:id/capabilities", modHandler.HandleCapabilities)
+	// Stream title/category editing (ADR-0095). Role and gate enforced in the handler,
+	// same pattern as the write actions below.
+	api.GET("/overlays/:id/channel-info", modHandler.HandleGetChannelInfo)
+	api.PATCH("/overlays/:id/channel-info", modHandler.HandlePatchChannelInfo)
+	api.GET("/overlays/:id/channel-info/categories", modHandler.HandleSearchChannelInfoCategories)
 
 	// Stream re-discovery is a reliability recovery (not a moderation action): it is
 	// owner-gated only — available to every overlay owner, not just the premium
@@ -375,6 +397,16 @@ type moderationGate struct {
 
 func (g moderationGate) ModerationEnabled(ctx context.Context, userID string) (bool, error) {
 	if !g.gates.IsPremium(featuregates.GateModeration) {
+		return true, nil
+	}
+	return g.repo.IsUserPremium(ctx, userID)
+}
+
+// ChannelInfoEnabled gates stream title/category editing (ADR-0095). Same shape as
+// DelegationEnabled: it needs the base moderation gate AND its own key, so `channel_info`
+// can be rolled back independently, and closing `moderation` closes it too.
+func (g moderationGate) ChannelInfoEnabled(ctx context.Context, userID string) (bool, error) {
+	if !g.gates.IsPremium(featuregates.GateChannelInfo) {
 		return true, nil
 	}
 	return g.repo.IsUserPremium(ctx, userID)

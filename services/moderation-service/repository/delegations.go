@@ -40,7 +40,10 @@ type Delegation struct {
 	Actions          []string
 	AcceptedAt       *time.Time
 	LastActionAt     *time.Time
-	Platforms        []GrantLeg
+	// ChannelInfo is the stream-info opt-in (migration 130, ADR-0095), read so the
+	// moderator's view can show why the panel is greyed.
+	ChannelInfo bool
+	Platforms   []GrantLeg
 }
 
 // ListDelegationsFor returns the overlays this user may moderate for someone else.
@@ -71,8 +74,8 @@ func (r *Repository) ListDelegationsFor(ctx context.Context, moderatorUserID str
 		       COALESCE(NULLIF(u.display_name, ''), u.username),
 		       m.status,
 		       m.actions,
+		       COALESCE(m.channel_info, FALSE),
 		       m.accepted_at,
-		       m.last_action_at
 		FROM overlay_moderators m
 		JOIN overlays o ON o.id = m.overlay_id
 		JOIN users u    ON u.id = o.user_id
@@ -93,7 +96,7 @@ func (r *Repository) ListDelegationsFor(ctx context.Context, moderatorUserID str
 		var d Delegation
 		if err := rows.Scan(
 			&d.GrantID, &d.OverlayID, &d.OverlayName, &d.OwnerUserID, &d.OwnerDisplayName,
-			&d.Status, &d.Actions, &d.AcceptedAt, &d.LastActionAt,
+			&d.Status, &d.Actions, &d.ChannelInfo, &d.AcceptedAt, &d.LastActionAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan delegation: %w", err)
 		}
