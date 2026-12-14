@@ -76,7 +76,7 @@ export const onboarding = {
     ttsBody: 'Read chat aloud. Browser voices are free; ElevenLabs voices are Premium.',
     moderationTitle: 'Moderate from your overlay',
     moderationBody:
-      'Delete, timeout, ban and unban from the Monitor View button at the top of the editor. Full controls on Twitch, Kick and Discord; timeout and ban on YouTube. (Premium)',
+      'Delete, timeout, ban and unban from the Monitor View button at the top of the editor. Full controls on Twitch, Kick and Discord; timeout and ban on YouTube; one-click approve or deny for Twitch AutoMod holds. (Premium)',
     moderatorsTitle: 'Let your mods help',
     moderatorsBody:
       'Hand the Monitor View to your existing moderators under Moderators. They act with their own platform accounts, and they never need Premium themselves. (Premium)',

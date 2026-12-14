@@ -17,9 +17,10 @@
 package models
 
 // ModLogTwitchScopes are the nine Twitch scopes the mod-log opt-in grants: the eight
-// moderator:read:* that channel.moderate v2 requires, plus moderator:manage:automod,
-// which Twitch demands to create an automod.message.hold subscription even though
-// All-Chat only reads those events.
+// moderator:read:* that channel.moderate v2 requires, plus moderator:manage:automod.
+// Twitch demands that ninth to create an automod.message.hold subscription (no
+// read-only alternative), and the same scope authorizes resolving a held message —
+// this service's automod action — so one consent covers the feed and the buttons.
 //
 // The source of truth is the consent flow that requests them:
 // services/auth-service/oauth/twitch.go (the "modlog" entry of

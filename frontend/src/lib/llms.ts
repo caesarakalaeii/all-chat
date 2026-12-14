@@ -103,7 +103,7 @@ ${POSTS.map(({ meta }) => `- [${meta.title}](${SITE_URL}/blog/${meta.slug}): ${m
 - [Get your overlay live](${SITE_URL}/docs#getting-started): sign in, create an overlay, add it to OBS
 - [TikTok: how it works and its limits](${SITE_URL}/docs#tiktok)
 - [Chat monitor](${SITE_URL}/docs#monitor): sending messages, display settings, YouTube re-discovery
-- [Moderation](${SITE_URL}/docs#moderation): delete, timeout, ban and unban per platform
+- [Moderation](${SITE_URL}/docs#moderation): delete, timeout, ban and unban per platform, and approve or deny Twitch AutoMod holds
 - [Polls, predictions and points](${SITE_URL}/docs#engagement)
 - [Events and credit roll](${SITE_URL}/docs#events-credits)
 - [Share an overlay](${SITE_URL}/docs#sharing)
@@ -181,7 +181,7 @@ Commands are under Commands in the top bar. A command answers to a !name or to a
 
 ## Moderation
 
-Moderation runs from the chat monitor and is a premium feature. Twitch, Kick and Discord support delete, timeout, ban and unban. YouTube supports timeout and ban. TikTok has no moderation API. Stream info editing is also premium: the monitor view can change the stream's title and category while live. Twitch and Kick support title and category; YouTube supports the title and description of the live broadcast, with no game category there. A delegated moderator can edit stream info only when the streamer grants it per moderator. A streamer can invite delegated moderators, who act with their own platform accounts, so Twitch, YouTube and Kick check their moderator role on every action. On Discord the All-Chat bot acts, after checking that the moderator's own Discord roles allow the action.
+Moderation runs from the chat monitor and is a premium feature. Twitch, Kick and Discord support delete, timeout, ban and unban. YouTube supports timeout and ban. TikTok has no moderation API. On Twitch, with the moderation log turned on, messages AutoMod holds for review appear in the monitor with one-click approve and deny buttons; an overlay setting also shows them inline in that overlay's chat, only to the signed-in streamer. Only the streamer can approve or deny them, not delegated moderators. YouTube has no API for messages it holds for review, so they cannot be shown or approved there. Stream info editing is also premium: the monitor view can change the stream's title and category while live. Twitch and Kick support title and category; YouTube supports the title and description of the live broadcast, with no game category there. A delegated moderator can edit stream info only when the streamer grants it per moderator. A streamer can invite delegated moderators, who act with their own platform accounts, so Twitch, YouTube and Kick check their moderator role on every action. On Discord the All-Chat bot acts, after checking that the moderator's own Discord roles allow the action.
 
 ## Polls, predictions and viewer points
 

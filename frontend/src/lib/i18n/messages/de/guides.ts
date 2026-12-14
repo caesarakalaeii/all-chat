@@ -204,7 +204,7 @@ export const guides: LocaleNamespace<'guides'> = {
     platformsCssLinkText: 'benutzerdefiniertes CSS',
     moderationHeading: 'Ein Ort zum Moderieren',
     moderationBody:
-      'Der Chat-Monitor listet jede Plattform zusammen auf. Aus ihm kannst du auf Twitch, Kick und Discord löschen, Timeout geben, bannen und entbannen, und auf YouTube Timeout und Bann; jeweils angewandt auf der Plattform, aus der die Nachricht stammt. TikTok hat keine Moderations-API. Moderieren über All-Chat ist eine {premium}-Funktion, und du kannst den Monitor an deine Moderatoren übergeben.',
+      'Der Chat-Monitor listet jede Plattform zusammen auf. Aus ihm kannst du auf Twitch, Kick und Discord löschen, Timeout geben, bannen und entbannen, und auf YouTube Timeout und Bann; jeweils angewandt auf der Plattform, aus der die Nachricht stammt. Nachrichten, die Twitch-AutoMod zur Prüfung zurückhält, gibst du dort mit einem Klick frei oder lehnst sie ab; YouTube bietet für zurückgehaltene Nachrichten keine API. TikTok hat keine Moderations-API. Moderieren über All-Chat ist eine {premium}-Funktion, und du kannst den Monitor an deine Moderatoren übergeben.',
     moderationDock: 'Halte den Monitor in OBS mit dem {guide}.',
     moderationDockLinkText: 'OBS-Chat-Dock-Guide',
     engagementHeading: 'Umfragen und Vorhersagen über Plattformen hinweg',

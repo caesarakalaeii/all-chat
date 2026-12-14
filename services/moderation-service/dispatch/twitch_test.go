@@ -99,15 +99,16 @@ func (f *fakeTokens) Refresh(_ context.Context, cred *tokens.TwitchCredential) e
 
 // fakeAPI returns the configured error per call (in order) and records arguments.
 type fakeAPI struct {
-	results     []error
-	calls       int
-	tokensSeen  []string
-	method      string
-	broadcaster string
-	moderator   string
-	target      string
-	msgID       string
-	duration    int
+	results       []error
+	calls         int
+	tokensSeen    []string
+	method        string
+	broadcaster   string
+	moderator     string
+	target        string
+	msgID         string
+	duration      int
+	automodAction string
 
 	// channel-info leg (ADR-0095): payload served by GetChannel/SearchCategories and the
 	// arguments UpdateChannel received.
@@ -143,7 +144,10 @@ func (f *fakeAPI) UnbanUser(_ context.Context, token, b, m, target string) error
 	f.method, f.target = "unban", target
 	return f.next(token, b, m)
 }
-
+func (f *fakeAPI) ResolveAutoModMessage(_ context.Context, token, moderatorID, msgID, action string) error {
+	f.method, f.target, f.automodAction = "automod", msgID, action
+	return f.next(token, "", moderatorID)
+}
 func credWith(scopes ...string) *tokens.TwitchCredential {
 	return &tokens.TwitchCredential{
 		AccessToken:   "tok",
@@ -152,6 +156,62 @@ func credWith(scopes ...string) *tokens.TwitchCredential {
 		GrantedScopes: scopes,
 		ExpiresAt:     time.Now().Add(time.Hour), // far future: no proactive refresh
 	}
+}
+
+// --- AutoMod resolve (owner-only; the handler refuses a delegated moderator) ---
+
+func TestDispatch_AutoModApprovePerformsALLOW(t *testing.T) {
+	api := &fakeAPI{}
+	d := NewTwitch(&fakeTokens{cred: credWith(models.ScopeTwitchManageAutoMod)}, api, zap.NewNop())
+	res, err := d.Dispatch(context.Background(), owner("u1"), models.ActionAutomod, models.DispatchRequest{
+		Platform: "twitch", ChannelID: "c", HeldMessageID: "held-1", AutoModDecision: models.AutoModDecisionApprove,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, models.DispatchPerformed, res.Outcome)
+	assert.Equal(t, "automod", api.method)
+	assert.Equal(t, "held-1", api.target, "the held message id is what Twitch is asked to resolve")
+	assert.Equal(t, "ALLOW", api.automodAction)
+	// moderator = the token owner: a streamer resolving their own AutoMod queue.
+	assert.Equal(t, "9001", api.moderator)
+	assert.Equal(t, "u1", res.CredentialUserID, "the owner's own credential acted")
+	assert.Equal(t, "9001", res.PlatformActorID)
+}
+
+func TestDispatch_AutoModDenySendsDENY(t *testing.T) {
+	api := &fakeAPI{}
+	d := NewTwitch(&fakeTokens{cred: credWith(models.ScopeTwitchManageAutoMod)}, api, zap.NewNop())
+	res, err := d.Dispatch(context.Background(), owner("u1"), models.ActionAutomod, models.DispatchRequest{
+		Platform: "twitch", ChannelID: "c", HeldMessageID: "held-1", AutoModDecision: models.AutoModDecisionDeny,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, models.DispatchPerformed, res.Outcome)
+	assert.Equal(t, "DENY", api.automodAction)
+}
+
+// The scope pre-check is what turns a missing grant into the re-consent prompt instead
+// of a Helix 403 the UI cannot explain.
+func TestDispatch_AutoModMissingScopeIsReauth(t *testing.T) {
+	api := &fakeAPI{}
+	d := NewTwitch(&fakeTokens{cred: credWith(models.ScopeTwitchManageBannedUsers)}, api, zap.NewNop())
+	res, err := d.Dispatch(context.Background(), owner("u1"), models.ActionAutomod, models.DispatchRequest{
+		Platform: "twitch", ChannelID: "c", HeldMessageID: "held-1", AutoModDecision: models.AutoModDecisionApprove,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, models.DispatchReauthRequired, res.Outcome)
+	assert.Equal(t, []string{models.ScopeTwitchManageAutoMod}, res.MissingScopes)
+	assert.Zero(t, api.calls, "no API call when the scope is missing")
+}
+
+// Twitch answers 400/404 when the hold was already resolved or expired; that is the
+// one refusal the UI can do something useful with (mark the row resolved).
+func TestDispatch_AutoModNotPendingIsItsOwnOutcome(t *testing.T) {
+	api := &fakeAPI{results: []error{clients.ErrAutoModNotPending}}
+	d := NewTwitch(&fakeTokens{cred: credWith(models.ScopeTwitchManageAutoMod)}, api, zap.NewNop())
+	res, err := d.Dispatch(context.Background(), owner("u1"), models.ActionAutomod, models.DispatchRequest{
+		Platform: "twitch", ChannelID: "c", HeldMessageID: "held-1", AutoModDecision: models.AutoModDecisionApprove,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, models.DispatchAutoModNotPending, res.Outcome)
 }
 
 func TestDispatch_NonTwitchIsDryRun(t *testing.T) {

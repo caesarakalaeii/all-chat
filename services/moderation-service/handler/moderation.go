@@ -265,6 +265,9 @@ const (
 	// (YouTube protects the chat owner and other moderators). Nobody can clear it, which is why it
 	// is not a re-consent and not a 502: the action was understood and declined.
 	codeTargetNotActionable = "target_not_actionable"
+	// codeAutoModNotPending: Twitch no longer has the held message queued (resolved elsewhere or
+	// expired). Not a failure and nobody's to fix; the row is simply done.
+	codeAutoModNotPending = "automod_not_pending"
 )
 
 // unauthorizedDenials counts refusals of callers who hold no role on the overlay.
@@ -381,6 +384,44 @@ func (h *Handler) HandleUnban(c *gin.Context) {
 	h.execute(c, cl, models.ActionUnban, dreq, audit.Entry{
 		Platform: req.Platform, ChannelID: req.ChannelID, Action: string(models.ActionUnban),
 		TargetUserID: req.TargetUserID,
+	}, nil)
+}
+
+// HandleAutoMod approves or denies a Twitch AutoMod-held message. Owner-only: the
+// moderator:manage:automod scope sits on the mod-log (broadcaster) credential and
+// auth-service never delegates it, so a delegated moderator is refused with the same
+// delegation_unsupported refusal other never-delegated paths use.
+//
+// No reflect-back event: Twitch's automod.message.update webhook already resolves
+// the row in the activity feed, and there is nothing to delete either way.
+func (h *Handler) HandleAutoMod(c *gin.Context) {
+	cl := newCaller(c)
+	var req models.AutoModRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if !models.ValidAutoModDecision(req.Decision) {
+		h.deny(c, cl, req.Platform, req.ChannelID, models.ActionAutomod, http.StatusUnprocessableEntity,
+			"decision must be approve or deny")
+		return
+	}
+	if !h.authorize(c, &cl, req.Platform, req.ChannelID, models.ActionAutomod) {
+		return
+	}
+	if !cl.access.IsOwner() {
+		h.denyWithCode(c, cl, req.Platform, req.ChannelID, models.ActionAutomod, http.StatusUnprocessableEntity,
+			codeDelegationUnsupported, "moderators cannot resolve AutoMod holds — ask the streamer to handle this one")
+		return
+	}
+
+	dreq := models.DispatchRequest{
+		Platform: req.Platform, ChannelID: req.ChannelID,
+		HeldMessageID: req.HeldMessageID, AutoModDecision: req.Decision,
+	}
+	h.execute(c, cl, models.ActionAutomod, dreq, audit.Entry{
+		Platform: req.Platform, ChannelID: req.ChannelID, Action: string(models.ActionAutomod),
+		TargetMessageID: req.HeldMessageID,
 	}, nil)
 }
 
@@ -930,6 +971,19 @@ func (h *Handler) execute(c *gin.Context, cl caller, action models.Action, dreq 
 			"missing_scopes":  res.MissingScopes,
 		})
 		return
+
+	case models.DispatchAutoModNotPending:
+		// Twitch has nothing queued under that id anymore — resolved in Twitch's own
+		// tools or expired. Nothing failed and nobody can fix it; the UI marks the
+		// row resolved rather than retrying.
+		e.Outcome = audit.OutcomeAutoModNotPending
+		e.PlatformStatus = res.PlatformStatus
+		h.record(ctx, e)
+		c.JSON(http.StatusConflict, gin.H{
+			"error": "this held message was already resolved or expired",
+			"code":  codeAutoModNotPending,
+		})
+		return
 	}
 
 	// Performed or DryRun: apply the reflect-back so the message vanishes live.
@@ -1006,6 +1060,26 @@ func (h *Handler) deny(c *gin.Context, cl caller, platform, channelID string, ac
 		PlatformStatus:   msg,
 	})
 	c.JSON(status, gin.H{"error": msg})
+}
+
+// denyWithCode is deny for refusals that carry a machine code the frontend switches
+// on (the body is not a strict subset of deny's, so it stays its own entry point
+// rather than growing deny a variadic that every caller must read to understand).
+func (h *Handler) denyWithCode(c *gin.Context, cl caller, platform, channelID string, action models.Action, status int, code, msg string) {
+	h.record(c.Request.Context(), audit.Entry{
+		OverlayID:        cl.overlayID,
+		ActorUserID:      cl.userID,
+		ActorRole:        cl.access.Role,
+		OnBehalfOfUserID: cl.access.OwnerUserID,
+		GrantID:          cl.access.GrantID,
+		ImpersonatedBy:   cl.impersonatedBy,
+		Platform:         platform,
+		ChannelID:        channelID,
+		Action:           string(action),
+		Outcome:          audit.OutcomeDenied,
+		PlatformStatus:   msg,
+	})
+	c.JSON(status, gin.H{"error": msg, "code": code})
 }
 
 // record writes an audit row, logging (not failing the request) on error.

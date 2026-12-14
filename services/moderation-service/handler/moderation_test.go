@@ -188,6 +188,7 @@ func newTestRouter(h *Handler, userID, impersonatedBy string) *gin.Engine {
 	api.POST("/overlays/:id/timeout", h.HandleTimeout)
 	api.POST("/overlays/:id/ban", h.HandleBan)
 	api.POST("/overlays/:id/unban", h.HandleUnban)
+	api.POST("/overlays/:id/automod", h.HandleAutoMod)
 	api.GET("/overlays/:id/capabilities", h.HandleCapabilities)
 	api.GET("/overlays/:id/channel-info", h.HandleGetChannelInfo)
 	api.PATCH("/overlays/:id/channel-info", h.HandlePatchChannelInfo)
@@ -515,3 +516,115 @@ func TestDispatch_UnexpectedErrorReturns502AndAuditsPlatformError(t *testing.T) 
 type assertAnErr struct{}
 
 func (assertAnErr) Error() string { return "boom" }
+
+const automodBody = `{"platform":"twitch","channel_id":"somestreamer","held_message_id":"held-1","decision":"approve"}`
+
+func automodPath() string { return "/api/v1/moderation/overlays/" + overlayID + "/automod" }
+
+func automodHandler(t *testing.T, access *repository.OverlayAccess, res models.DispatchResult) (*Handler, *fakeDispatcher, *fakeRecorder) {
+	t.Helper()
+	auth := &fakeAuthorizer{owns: true, isSource: map[string]bool{"twitch|somestreamer": true}, access: access}
+	disp := &fakeDispatcher{res: res}
+	rec := &fakeRecorder{}
+	return New(auth, &fakeEmitter{}, rec, NoScopeChecker{}, disp, zap.NewNop()), disp, rec
+}
+
+func TestAutoMod_OwnerApproveThreadsToDispatch(t *testing.T) {
+	h, disp, rec := automodHandler(t, nil, models.DispatchResult{Outcome: models.DispatchPerformed})
+
+	resp := do(newTestRouter(h, ownerID, ""), http.MethodPost, automodPath(), automodBody)
+
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	assert.Contains(t, resp.Body.String(), `"dry_run":false`)
+	assert.Equal(t, models.ActionAutomod, disp.gotAction)
+	assert.Equal(t, "held-1", disp.gotReq.HeldMessageID)
+	assert.Equal(t, models.AutoModDecisionApprove, disp.gotReq.AutoModDecision)
+	require.Len(t, rec.entries, 1)
+	assert.Equal(t, "automod", rec.entries[0].Action)
+	assert.Equal(t, audit.OutcomeSuccess, rec.entries[0].Outcome)
+	assert.Equal(t, "held-1", rec.entries[0].TargetMessageID)
+}
+
+// The mod-log scopes sit on the broadcaster credential and are never delegated, so a
+// moderator gets the same 422 the other never-delegated paths use — never the owner's
+// credential, and never a consent screen Twitch would show against the wrong channel.
+func TestAutoMod_DelegatedModeratorRefused(t *testing.T) {
+	access := delegatedAccess()
+	access.Actions = []string{"delete", "automod"} // automod delegated too — the owner-only check must still refuse
+	h, disp, rec := automodHandler(t, &access, models.DispatchResult{})
+
+	resp := do(newTestRouter(h, modUserID, ""), http.MethodPost, automodPath(), automodBody)
+
+	require.Equal(t, http.StatusUnprocessableEntity, resp.Code, resp.Body.String())
+	assert.Contains(t, resp.Body.String(), codeDelegationUnsupported,
+		"a delegated moderator must see the same machine code as every other never-delegated path")
+	assert.Zero(t, disp.calls, "no platform call for a delegated moderator")
+	require.Len(t, rec.entries, 1)
+	assert.Equal(t, audit.OutcomeDenied, rec.entries[0].Outcome)
+}
+
+func TestAutoMod_NonTwitchIsUnsupported(t *testing.T) {
+	h, disp, rec := automodHandler(t, nil, models.DispatchResult{Outcome: models.DispatchPerformed})
+
+	resp := do(newTestRouter(h, ownerID, ""), http.MethodPost, automodPath(),
+		`{"platform":"kick","channel_id":"somestreamer","held_message_id":"held-1","decision":"approve"}`)
+
+	require.Equal(t, http.StatusUnprocessableEntity, resp.Code, resp.Body.String())
+	assert.Contains(t, resp.Body.String(), "platform does not support this moderation action")
+	assert.Zero(t, disp.calls)
+	require.Len(t, rec.entries, 1)
+	assert.Equal(t, audit.OutcomeDenied, rec.entries[0].Outcome)
+}
+
+func TestAutoMod_InvalidDecisionIs422(t *testing.T) {
+	h, disp, rec := automodHandler(t, nil, models.DispatchResult{Outcome: models.DispatchPerformed})
+
+	resp := do(newTestRouter(h, ownerID, ""), http.MethodPost, automodPath(),
+		`{"platform":"twitch","channel_id":"somestreamer","held_message_id":"held-1","decision":"maybe"}`)
+
+	require.Equal(t, http.StatusUnprocessableEntity, resp.Code, resp.Body.String())
+	assert.Contains(t, resp.Body.String(), "decision must be approve or deny")
+	assert.Zero(t, disp.calls)
+	require.Len(t, rec.entries, 1)
+}
+
+// Missing moderator:manage:automod produces the same re-consent body the other actions
+// use, so the existing re-auth handling in the monitor covers this endpoint too.
+func TestAutoMod_MissingScopeIsReauth(t *testing.T) {
+	h, _, rec := automodHandler(t, nil, models.DispatchResult{
+		Outcome:       models.DispatchReauthRequired,
+		MissingScopes: []string{models.ScopeTwitchManageAutoMod},
+	})
+
+	resp := do(newTestRouter(h, ownerID, ""), http.MethodPost, automodPath(), automodBody)
+
+	require.Equal(t, http.StatusForbidden, resp.Code, resp.Body.String())
+	assert.Contains(t, resp.Body.String(), `"requires_reauth":true`)
+	assert.Contains(t, resp.Body.String(), models.ScopeTwitchManageAutoMod)
+	require.Len(t, rec.entries, 1)
+	assert.Equal(t, audit.OutcomeReauthRequired, rec.entries[0].Outcome)
+}
+
+// Twitch answering "already resolved or expired" is a 409 with a machine code, not a
+// 502: the row is done, and the frontend marks it resolved rather than retrying.
+func TestAutoMod_NotPendingIs409(t *testing.T) {
+	h, disp, rec := automodHandler(t, nil, models.DispatchResult{Outcome: models.DispatchAutoModNotPending})
+
+	resp := do(newTestRouter(h, ownerID, ""), http.MethodPost, automodPath(), automodBody)
+
+	require.Equal(t, http.StatusConflict, resp.Code, resp.Body.String())
+	assert.Contains(t, resp.Body.String(), codeAutoModNotPending)
+	assert.Equal(t, 1, disp.calls)
+	require.Len(t, rec.entries, 1)
+	assert.Equal(t, audit.OutcomeAutoModNotPending, rec.entries[0].Outcome)
+}
+
+func TestAutoMod_EmptyHeldMessageIDIs400(t *testing.T) {
+	h, disp, _ := automodHandler(t, nil, models.DispatchResult{Outcome: models.DispatchPerformed})
+
+	resp := do(newTestRouter(h, ownerID, ""), http.MethodPost, automodPath(),
+		`{"platform":"twitch","channel_id":"somestreamer","held_message_id":"","decision":"approve"}`)
+
+	require.Equal(t, http.StatusBadRequest, resp.Code, resp.Body.String())
+	assert.Zero(t, disp.calls)
+}

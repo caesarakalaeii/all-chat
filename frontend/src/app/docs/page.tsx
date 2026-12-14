@@ -189,6 +189,7 @@ const CSS_VARIABLES: readonly CssVar[] = [
     effectKey: 'docs.guideCssVars.chatUsernameFontWeight',
   },
   { name: '--chat-emote-scale', default: '1', effectKey: 'docs.guideCssVars.chatEmoteScale' },
+  { name: '--chat-overlay-scale', default: '1', effectKey: 'docs.guideCssVars.chatOverlayScale' },
   { name: '--chat-show-avatars', default: 'block', effectKey: 'docs.guideCssVars.chatShowAvatars' },
   { name: '--chat-show-badges', default: 'flex', effectKey: 'docs.guideCssVars.chatShowBadges' },
   {
@@ -522,6 +523,12 @@ export default function DocsPage() {
                 {interpolateElements(t('docs.guide.moderationEnable'), {
                   enable: <strong>{t('docs.guide.moderationEnableEmphasis')}</strong>,
                   premium: <a href="#premium">{t('docs.guide.tocPremium')}</a>,
+                })}
+              </p>
+              <p>
+                {interpolateElements(t('docs.guide.moderationAutoMod'), {
+                  automod: <strong>{t('docs.guide.moderationAutoModEmphasis')}</strong>,
+                  setting: <strong>{t('overlayEditor.messages.showAutoModHolds')}</strong>,
                 })}
               </p>
               <p>

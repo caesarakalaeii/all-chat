@@ -259,6 +259,9 @@ export const docs: LocaleNamespace<'docs'> = {
     moderationEnable:
       'Beim ersten Mal nutze {enable}, um die Zusatzberechtigungen zu erteilen (bei Discord lädst du den Bot neu ein). Moderation über dein Overlay ist eine {premium}-Funktion.',
     moderationEnableEmphasis: 'Moderation & Chat-Senden aktivieren',
+    moderationAutoMod:
+      '{automod}: Auf Twitch erscheint jede Nachricht, die AutoMod zur Prüfung zurückhält, im Aktivitäts-Feed des Monitors mit einem grünen Haken zum Freigeben und einem roten X zum Ablehnen, sobald dort das Moderations-Log aktiviert ist. Mit {setting} in den Nachrichten-Einstellungen eines Overlays erscheinen sie auch direkt im Chat dieses Overlays, nur für dich, angemeldet als Owner, nie für Zuschauer. YouTube bietet keine API für zurückgehaltene Nachrichten, deshalb geht das nur auf Twitch.',
+    moderationAutoModEmphasis: 'AutoMod-Nachrichten',
     streamInfoBody:
       'Ändere Titel und Kategorie deines Streams direkt in der Monitor-Ansicht mit {streamInfo}. Twitch und Kick unterstützen Titel und Kategorie; YouTube den Titel und die Beschreibung des Live-Streams, ohne Spielkategorie. Das Bearbeiten ist eine {premium}-Funktion, und eine delegierte Moderatorin kann es nur, wenn die Streamerin es pro Moderatorin unter {moderators} erlaubt.',
     streamInfoEmphasis: 'Stream-Infos',
@@ -385,7 +388,8 @@ export const docs: LocaleNamespace<'docs'> = {
     premiumIntro:
       'All-Chat ist frei und Open Source. Ein Premium-Abo — via Patreon, verbunden unter {settings} — schaltet frei:',
     premiumSettingsEmphasis: 'Einstellungen → Premium',
-    premiumModeration: '{label} — im Chat-Monitor löschen, Timeout erteilen und bannen.',
+    premiumModeration:
+      '{label} — im Chat-Monitor löschen, Timeout erteilen und bannen, und von Twitch-AutoMod zurückgehaltene Nachrichten freigeben oder ablehnen.',
     premiumModerationEmphasis: 'Von deinem Overlay aus moderieren',
     premiumTts: '{label} — Premium-TTS-Stimmen (grundlegende Browser-TTS ist gratis).',
     premiumTtsEmphasis: 'ElevenLabs-Text-zu-Sprache',
@@ -414,6 +418,7 @@ export const docs: LocaleNamespace<'docs'> = {
     chatAvatarSize: 'Avatar-Breite und -Höhe.',
     chatUsernameFontSize: 'Größe des Benutzernamens.',
     chatEmoteScale: 'Emote-Größenfaktor.',
+    chatOverlayScale: 'Größenfaktor für den ganzen Chat (Text, Avatare, Badges, Emotes, Abstände).',
     chatShowAvatars: 'Auf none setzen, um Avatare zu verstecken.',
     chatShowBadges: 'Auf none setzen, um Badges zu verstecken.',
     chatShowTimestamps: 'Auf none setzen, um Zeitstempel zu verstecken.',

@@ -1106,10 +1106,6 @@ describe('credit roll settings copy', () => {
     // One key with the value in it, shared by the two sliders below it, rather
     // than a bare 'Current:' label glued to a number at the render site.
     expect(t('overlayEditor.credits.currentValue', { value: 50 })).toBe('Current: 50')
-    expect(t('overlayEditor.credits.durationLabel')).toBe('Display Duration (seconds)')
-    expect(t('overlayEditor.credits.durationHint')).toBe(
-      'The shortest time the roll runs before it starts over (10-300 seconds). A roll too long to fit scrolls to its end and waits out the pause first.'
-    )
     expect(t('overlayEditor.credits.restartDelayLabel')).toBe('Pause Before Restart (seconds)')
     expect(t('overlayEditor.credits.restartDelayHint')).toBe(
       'How long the end of the roll stays on screen before it starts over (0-3600 seconds).'

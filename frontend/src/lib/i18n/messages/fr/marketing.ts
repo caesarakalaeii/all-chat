@@ -433,7 +433,7 @@ export const marketing: LocaleNamespace<'marketing'> = {
     connectPatreon: 'Déjà mécène ? Connectez Patreon',
     moderationTitle: 'Modérez depuis votre overlay',
     moderationBody:
-      "Modérez directement depuis la vue moniteur, sans second tableau de bord. Suppression, exclusion temporaire, bannissement et débannissement sur Twitch, Kick et Discord ; exclusion temporaire et bannissement sur YouTube. (TikTok n'a pas d'API de modération.)",
+      "Modérez directement depuis la vue moniteur, sans second tableau de bord. Suppression, exclusion temporaire, bannissement et débannissement sur Twitch, Kick et Discord ; exclusion temporaire et bannissement sur YouTube. Approuvez ou refusez en un clic les messages retenus par AutoMod sur Twitch. (TikTok n'a pas d'API de modération.)",
     moderatorsTitle: 'Faites-vous aider par vos modérateurs',
     moderatorsBody:
       "Confiez la vue moniteur aux modérateurs en qui vous avez déjà confiance. Ils agissent avec leurs propres comptes de plateforme : Twitch, YouTube et Kick vérifient donc leur rôle de modérateur à chaque action, et ils n'ont jamais besoin de leur propre formule.",

@@ -432,7 +432,7 @@ export const marketing: LocaleNamespace<'marketing'> = {
     connectPatreon: '¿Ya eres mecenas? Conecta Patreon',
     moderationTitle: 'Modera desde tu overlay',
     moderationBody:
-      'Modera directamente desde la vista de monitor, sin un segundo panel. Elimina mensajes, expulsa temporalmente, banea y desbanea en Twitch, Kick y Discord; expulsa temporalmente y banea en YouTube. (TikTok no tiene API de moderación.)',
+      'Modera directamente desde la vista de monitor, sin un segundo panel. Elimina mensajes, expulsa temporalmente, banea y desbanea en Twitch, Kick y Discord; expulsa temporalmente y banea en YouTube. Aprueba o rechaza con un clic los mensajes retenidos por AutoMod de Twitch. (TikTok no tiene API de moderación.)',
     moderatorsTitle: 'Deja que tus moderadores te ayuden',
     moderatorsBody:
       'Pasa la vista de monitor a los moderadores en los que ya confías. Actúan con sus propias cuentas de plataforma, así que Twitch, YouTube y Kick comprueban su rol de moderador en cada acción, y nunca necesitan un plan propio.',

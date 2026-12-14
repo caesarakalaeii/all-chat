@@ -70,6 +70,10 @@ const (
 	// from OutcomeReauthRequired because it says nothing about the caller's credential, and from
 	// OutcomePlatformError because nothing malfunctioned.
 	OutcomeTargetNotActionable = "target_not_actionable"
+	// OutcomeAutoModNotPending: Twitch no longer had the held message queued (resolved
+	// elsewhere or expired), so the resolve was declined rather than performed. Kept apart
+	// from OutcomePlatformError because nothing malfunctioned and nobody can fix it.
+	OutcomeAutoModNotPending = "automod_not_pending"
 )
 
 // Entry is one audited moderation command.

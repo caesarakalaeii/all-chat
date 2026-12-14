@@ -3,9 +3,11 @@
 ## Overview
 
 All-Chat can show a Twitch channel's **moderator action feed** and its **AutoMod
-held-message queue** in the monitor view's Activity & Events panel, live. It is a
-read-only feed: All-Chat never bans, unbans, approves or denies anything on the
-strength of these subscriptions.
+held-message queue** in the monitor view's Activity & Events panel, live. The
+subscriptions themselves only read: All-Chat never bans, unbans or times out anyone
+on the strength of them. Held messages can be resolved from the row itself —
+approve or deny, via `POST /api/v1/moderation/overlays/:id/automod` (see
+[Not built](#not-built) for what is still owner-only).
 
 This complements [message deletion](./message-deletion.md), which reports the same
 channel's moderation _effects_ (a message vanished, a user's history was wiped, chat
@@ -58,8 +60,8 @@ overlay has a Twitch source and the viewer is its owner, the monitor shows a ban
 above the panels with an **Info** icon:
 
 > Show Twitch moderation actions and AutoMod holds in this activity feed. Twitch
-> requires an AutoMod "manage" permission to send us held messages at all, All-Chat
-> only reads them; there are no approve/deny buttons yet.
+> requires an AutoMod "manage" permission to send us held messages at all — with it
+> you can approve or deny each hold while it waits.
 >
 > **Show moderation & AutoMod events**
 
@@ -70,11 +72,12 @@ Clicking that redirects to Twitch consent via
 `moderator:manage:automod`, unioned with the scopes already granted for Twitch, so
 the resulting token is always a superset of the stored grant.
 
-The wording about the "manage" permission is not padding. A write scope on a
-read-only feature looks like a mistake and gets declined; Twitch requires it to
-create an `automod.message.hold` subscription and offers no read-only alternative.
-See ADR-0054 for why it is requested now rather than in a second consent round when
-Approve/Deny lands.
+The wording about the "manage" permission is not padding. Twitch requires it to
+create an `automod.message.hold` subscription and offers no read-only alternative —
+and it is the same scope the approve/deny buttons use (Helix
+`POST /moderation/automod/message`), so the opt-in that turns the feed on also turns
+the resolve buttons on. ADR-0054 records why the scope was requested before the
+buttons existed rather than in a second consent round.
 
 The same opt-in also sits in the **Details** panel, under **Configured Events →
 Twitch opt-ins**, for the owner of an overlay with a Twitch source: a check mark once
@@ -188,12 +191,15 @@ filter change is involved.
 
 ## Not built
 
-- **Approve / Deny.** There is no UI and no `POST /helix/moderation/automod/message`
-  call in the codebase. `automod.message.update` already delivers both the resolution
-  and the resolving actor, so adding the buttons later is additive: the row it
-  produces is the row rendered today, and the scope it needs
-  (`moderator:manage:automod`) is already granted.
-- **Delegated-moderator access.** `modlog` is deliberately absent from
+- **Approve / Deny outside the owner's monitor.** The buttons call
+  `POST /api/v1/moderation/overlays/:id/automod`
+  (moderation-service, `POST /helix/moderation/automod/message` behind it, scope
+  `moderator:manage:automod` — already granted by this opt-in). Owner-only and
+  Twitch-only: a delegated moderator gets 422 `delegation_unsupported`, the same
+  refusal as every other never-delegated action, and a Twitch 400/404 (resolved
+  elsewhere or expired) surfaces as 409 `automod_not_pending`. The row's resolution
+  comes from the `automod.message.update` webhook whichever side lands first.
+- **Delegated-moderator access to the feed.** `modlog` is deliberately absent from
   `delegatableActions` in `services/auth-service/handlers/mod_consent.go`; see
   [ADR-0048](../adr/0048-delegated-overlay-moderators.md).
 - **Any non-Twitch platform.**

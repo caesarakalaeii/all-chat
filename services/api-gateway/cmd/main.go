@@ -854,6 +854,9 @@ func main() {
 		protectedAPI.POST("/moderation/overlays/:id/timeout", proxyHandler.ForwardRequest)
 		protectedAPI.POST("/moderation/overlays/:id/ban", proxyHandler.ForwardRequest)
 		protectedAPI.POST("/moderation/overlays/:id/unban", proxyHandler.ForwardRequest)
+		// Twitch AutoMod resolve: approve/deny a held message. Owner-only is
+		// enforced in moderation-service, like every moderation route above.
+		protectedAPI.POST("/moderation/overlays/:id/automod", proxyHandler.ForwardRequest)
 		// Stream title/category editing (ADR-0095). Authorization enforced in
 		// moderation-service, like every moderation route above.
 		protectedAPI.GET("/moderation/overlays/:id/channel-info", proxyHandler.ForwardRequest)

@@ -76,6 +76,7 @@ import { startDiscordAccountLink, startDiscordModerationReinvite } from '@/lib/a
 import {
   buildBanRequest,
   buildDeleteRequest,
+  buildResolveAutoModRequest,
   buildTimeoutRequest,
   buildUnbanRequest,
   isModerationReauthError,
@@ -89,11 +90,14 @@ import type {
   ModerationCapabilities,
   SourceCapability,
 } from '@/lib/types/moderation'
-import type { EventSettings } from '@/lib/types/overlay'
+import type { DisplaySettings, EventSettings } from '@/lib/types/overlay'
 import {
   applyModerationMark,
+  canResolveAutoModHold,
   deletionSignature,
+  inlineAutoModHolds,
   isAudienceEvent,
+  isPendingAutoModHold,
   mergeAutoModResolution,
   mergeUpdate,
   mergeDeletionPair,
@@ -101,6 +105,7 @@ import {
   toModActionEntry,
   toModEntry,
   type ModEntry,
+  type ModEntryData,
   type ViewItem,
 } from '@/lib/utils/overlayViewModel'
 import { useTranslations, type TFunction } from '@/lib/i18n'
@@ -235,8 +240,8 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
   // (the `message_deletion` frame, or this view's optimistic row); everything
   // else appends. A frame is never appended twice.
   const onModAction = useCallback(
-    (metadata: Record<string, unknown>, source: 'replay' | 'live') => {
-      const entry = toModActionEntry(metadata, source, Date.now())
+    (metadata: Record<string, unknown>, source: 'replay' | 'live', channelId?: string) => {
+      const entry = toModActionEntry(metadata, source, Date.now(), channelId)
       if (!entry) return
       setModerationLog((prev) => {
         const withId = { id: (modSeqRef.current += 1), ...entry }
@@ -264,6 +269,14 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
     onDeletion,
     onModAction,
   })
+
+  // Per-overlay "show AutoMod holds inline in the chat feed" toggle
+  // (`display_settings.show_automod_holds`, absent = false). Derived straight
+  // from the public config the stream hook owns — no state copy (which would
+  // be a `react-hooks/set-state-in-effect` build error) and no staleness.
+  // Holds reach this view only on an owner-authenticated socket, so the chat
+  // feed renders them solely for the owner and solely when they asked.
+  const showAutoModHolds = config?.display_settings?.show_automod_holds === true
 
   // Fetch per-overlay event toggles (degrades gracefully if disabled — setState
   // happens in a promise callback, so this is not a synchronous set-state-in-effect).
@@ -847,6 +860,66 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
     [id, delegatedFailureMessage, t]
   )
 
+  // Resolve a pending AutoMod hold (approve/deny). Owner-only by contract: the
+  // buttons render solely for `canResolveAutoModHold` viewers, and the endpoint
+  // refuses everyone else. No optimistic close: the automod_resolved frame
+  // removes the inline row and folds the activity entry, so a success toast
+  // would be the only thing left to add and the failure paths below need the
+  // row present to be meaningful.
+  const [resolvingHoldIds, setResolvingHoldIds] = useState<Set<string>>(new Set())
+  const handleAutoModDecision = useCallback(
+    (hold: ModEntryData, decision: 'approve' | 'deny') => {
+      const heldMessageId = hold.heldMessageId
+      if (!heldMessageId || !hold.channelId) return
+      setResolvingHoldIds((prev) => new Set(prev).add(heldMessageId))
+      const req = buildResolveAutoModRequest(hold.channelId, heldMessageId, decision)
+      moderationApi
+        .resolveAutoMod(id, req)
+        .then(() => {
+          toastManager.add({
+            title: t(
+              decision === 'approve'
+                ? 'viewerOverlay.automod.approved'
+                : 'viewerOverlay.automod.denied'
+            ),
+            type: 'success',
+          })
+        })
+        .catch((err) => {
+          if (isModerationReauthError(err)) {
+            // The consent that carries moderator:manage:automod is the mod-log
+            // opt-in, so re-auth means re-running that flow, not the write-path
+            // one — the same distinction enableModLog exists for.
+            setReauthPrompt({ platform: 'twitch' })
+            toastManager.add({
+              title: t('viewerOverlay.monitor.reauthNeededToast', { platform: 'twitch' }),
+              type: 'error',
+            })
+          } else if (moderationActionCode(err) === 'automod_not_pending') {
+            // Someone else resolved it (or it expired) between the frame and
+            // the click. The resolution frame that follows will close the row;
+            // this only says the click was not wrong.
+            toastManager.add({ title: t('viewerOverlay.automod.notPending'), type: 'error' })
+          } else {
+            toastManager.add({ title: t('viewerOverlay.automod.resolveFailed'), type: 'error' })
+          }
+        })
+        .finally(() => {
+          setResolvingHoldIds((prev) => {
+            const next = new Set(prev)
+            next.delete(heldMessageId)
+            return next
+          })
+        })
+    },
+    [id, t]
+  )
+
+  // AutoMod resolve buttons: owner + open gate + mod-log grant, on pending
+  // holds only (per-row). The state constant name is long on purpose — both
+  // the chat rows and the activity rows switch on it.
+  const canResolveHolds = canResolveAutoModHold(capabilities)
+
   // Only owners in the rollout cohort get live action callbacks; everyone else
   // (non-owners, or owners the feature gate hasn't reached) views read-only.
   const moderation: ChatPanelModeration | undefined = moderationEnabled
@@ -857,6 +930,18 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
         onUnban: handleUnban,
       }
     : undefined
+
+  // Inline AutoMod holds for the Chat panel: pending holds in arrival order,
+  // shown only when the overlay's toggle is on. The resolve wiring is separate
+  // from `moderation` because its capability gate differs (owner + mod-log
+  // grant, not the per-source action list).
+  const chatAutomodHolds = inlineAutoModHolds(moderationLog, showAutoModHolds)
+  const chatAutomod = {
+    canResolve: canResolveHolds,
+    isBusy: (hold: ModEntryData) =>
+      hold.heldMessageId !== undefined && resolvingHoldIds.has(hold.heldMessageId),
+    onDecision: handleAutoModDecision,
+  }
 
   const { chat, events, system } = partitionItems(items)
   const sourceNames = Array.from(sources.values()).map((s) => s.channelName)
@@ -1283,9 +1368,20 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
                 prefs={prefs}
                 capabilities={capabilitiesByChannel}
                 moderation={moderation}
+                automodHolds={chatAutomodHolds}
+                automod={chatAutomod}
               />
             ) : (
-              <ActivityPanel events={events} system={system} moderationLog={moderationLog} />
+              <ActivityPanel
+                events={events}
+                system={system}
+                moderationLog={moderationLog}
+                automod={{
+                  canResolve: canResolveHolds,
+                  isBusy: chatAutomod.isBusy,
+                  onDecision: handleAutoModDecision,
+                }}
+              />
             )}
           </div>
         </>
@@ -1300,9 +1396,22 @@ export default function OverlayMonitorView({ params }: { params: Promise<{ id: s
               prefs={prefs}
               capabilities={capabilitiesByChannel}
               moderation={moderation}
+              automodHolds={chatAutomodHolds}
+              automod={chatAutomod}
             />
           }
-          right={<ActivityPanel events={events} system={system} moderationLog={moderationLog} />}
+          right={
+            <ActivityPanel
+              events={events}
+              system={system}
+              moderationLog={moderationLog}
+              automod={{
+                canResolve: canResolveHolds,
+                isBusy: chatAutomod.isBusy,
+                onDecision: handleAutoModDecision,
+              }}
+            />
+          }
         />
       )}
 

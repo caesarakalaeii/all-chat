@@ -126,7 +126,6 @@ export default function CreditRollConfigPage({ params }: { params: Promise<{ id:
     leaderboard_top_n: 10,
     leaderboard_sort_by: 'value',
     scroll_speed: 50,
-    display_duration_seconds: 60,
     restart_delay_seconds: 0,
     background_opacity: 0.8,
     theme: 'cinematic',
@@ -508,28 +507,6 @@ export default function CreditRollConfigPage({ params }: { params: Promise<{ id:
                       {t('overlayEditor.credits.currentValue', {
                         value: config.scroll_speed || 50,
                       })}
-                    </p>
-                  </div>
-                  <div>
-                    <label
-                      htmlFor={`${fieldId}-duration`}
-                      className="mb-2 block text-sm font-medium"
-                    >
-                      {t('overlayEditor.credits.durationLabel')}
-                    </label>
-                    <Input
-                      id={`${fieldId}-duration`}
-                      type="number"
-                      min="10"
-                      max="300"
-                      value={config.display_duration_seconds || 60}
-                      onChange={(e) =>
-                        setConfig({ ...config, display_duration_seconds: parseInt(e.target.value) })
-                      }
-                      aria-describedby={`${fieldId}-duration-hint`}
-                    />
-                    <p id={`${fieldId}-duration-hint`} className="text-dim mt-1 text-xs">
-                      {t('overlayEditor.credits.durationHint')}
                     </p>
                   </div>
                   <div>

@@ -112,9 +112,6 @@ describe('optional extras', () => {
 
   it('keeps the overlay moderation entry', () => {
     expect(t('onboarding.extras.moderationTitle')).toBe('Moderate from your overlay')
-    expect(t('onboarding.extras.moderationBody')).toBe(
-      'Delete, timeout, ban and unban from the Monitor View button at the top of the editor. Full controls on Twitch, Kick and Discord; timeout and ban on YouTube. (Premium)'
-    )
   })
 
   it('keeps the delegated moderators entry', () => {

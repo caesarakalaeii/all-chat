@@ -61,6 +61,9 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     emoteScale: 'Escala de los emotes',
     emoteScaleNote:
       'La escala de los emotes se aplica a los emotes de terceros (7TV, BTTV, FFZ). Los emojis estándar no se ven afectados.',
+    overlayScale: 'Tamaño general',
+    overlayScaleNote:
+      'Escala todo el chat: texto, avatares, insignias, emotes y espaciado a la vez. Súbelo si el chat es demasiado pequeño para leerse en una fuente de navegador grande.',
   },
   events: {
     sizeModifier: 'Modificador de tamaño',
@@ -710,6 +713,9 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     feedAnchorBottom: 'Borde inferior: el chat crece hacia arriba',
     feedAnchorHint:
       'En qué borde del overlay se sitúa el chat cuando no está lleno. Ánclalo abajo y cada mensaje nuevo empujará los anteriores hacia arriba.',
+    showAutoModHolds: 'Mostrar retenciones de AutoMod en el chat',
+    showAutoModHoldsHint:
+      'Los mensajes retenidos aparecen en el chat con un botón para aprobar y otro para rechazar. Solo los ves tú, con sesión iniciada como propietario del overlay; los espectadores y las fuentes anónimas de OBS nunca los ven. Solo Twitch, y requiere el registro de moderación activado en la vista Monitor.',
     entryAnimationLabel: 'Animación de entrada',
     entryAnimationHint: 'Cómo aparecen los mensajes nuevos en el overlay',
     animationDefault: 'Fundido + deslizamiento hacia arriba (por defecto)',
@@ -817,9 +823,6 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     themeModern: 'Moderno',
     scrollSpeedLabel: 'Velocidad de desplazamiento (píxeles por segundo, 1-100)',
     currentValue: 'Actual: {value}',
-    durationLabel: 'Duración en pantalla (segundos)',
-    durationHint:
-      'El tiempo mínimo que duran los créditos antes de volver a empezar (10-300 segundos). Si son demasiado largos para caber, se desplazan hasta el final y esperan primero la pausa.',
     restartDelayLabel: 'Pausa antes de reiniciar (segundos)',
     restartDelayHint:
       'Cuánto tiempo se queda en pantalla el final de los créditos antes de volver a empezar (0-3600 segundos).',

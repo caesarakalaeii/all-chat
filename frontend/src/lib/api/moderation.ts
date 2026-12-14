@@ -94,6 +94,8 @@ export function isModerationReauthError(err: unknown): boolean {
  *   Discord's own client would refuse it too.
  * - `bot_missing_permission` — the bot was never invited with the permission, so nobody can borrow
  *   it. Cleared by re-inviting the bot, never by an OAuth re-consent.
+ * - `automod_not_pending` — Twitch no longer knows the hold as pending (another moderator
+ *   resolved it, or it expired). Nothing to fix; the row it belongs to is already closed.
  */
 export type ModerationActionErrorCode =
   | 'connect_required'
@@ -106,6 +108,7 @@ export type ModerationActionErrorCode =
   | 'mod_lacks_permission'
   | 'mod_below_target'
   | 'bot_missing_permission'
+  | 'automod_not_pending'
 
 export function moderationActionCode(err: unknown): ModerationActionErrorCode | undefined {
   if (!(err instanceof ApiError)) return undefined
@@ -147,6 +150,14 @@ export interface UnbanUserRequest {
   platform: ModerationPlatform
   channel_id: string
   target_user_id: string
+}
+
+/** Body for resolving a held Twitch AutoMod message. Owner-only by contract. */
+export interface ResolveAutoModRequest {
+  platform: 'twitch'
+  channel_id: string
+  held_message_id: string
+  decision: 'approve' | 'deny'
 }
 
 /** A fresh idempotency header for one mutating request. */
@@ -210,6 +221,19 @@ export function buildUnbanRequest(item: ViewItem): UnbanUserRequest {
     channel_id: item.channel_id,
     target_user_id: item.user?.id ?? '',
   }
+}
+
+/**
+ * Derive the automod-resolve body off a pending AutoMod hold. `channelId` is
+ * the Twitch broadcaster login the hold's mod_action frame carried, the same
+ * identifier the other Twitch actions send.
+ */
+export function buildResolveAutoModRequest(
+  channelId: string,
+  heldMessageId: string,
+  decision: 'approve' | 'deny'
+): ResolveAutoModRequest {
+  return { platform: 'twitch', channel_id: channelId, held_message_id: heldMessageId, decision }
 }
 
 /**
@@ -388,6 +412,20 @@ export const moderationApi = {
   unbanUser(overlayId: string, body: UnbanUserRequest): Promise<ModerationResult> {
     return apiClient.post<ModerationResult>(
       `/api/v1/moderation/overlays/${overlayId}/unban`,
+      body,
+      idempotencyHeader()
+    )
+  },
+
+  /**
+   * Approve or deny a held Twitch AutoMod message. Owner-only: AutoMod scopes
+   * ride the broadcaster credential and are never delegated. A 409 with code
+   * `automod_not_pending` means Twitch no longer holds the message pending
+   * (resolved elsewhere or expired).
+   */
+  resolveAutoMod(overlayId: string, body: ResolveAutoModRequest): Promise<ModerationResult> {
+    return apiClient.post<ModerationResult>(
+      `/api/v1/moderation/overlays/${overlayId}/automod`,
       body,
       idempotencyHeader()
     )

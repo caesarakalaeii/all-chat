@@ -74,7 +74,8 @@ test.describe('Overlay monitor in dock mode', () => {
 
     await page.goto(`/overlay/${OVERLAY_ID}/view`)
 
-    await expect(page).toHaveURL(/\/$/, { timeout: 20_000 })
+    // ProtectedRoute sends a signed-out visitor to the homepage's sign-in section.
+    await expect(page).toHaveURL(/\/#get-started$/, { timeout: 20_000 })
   })
 
   test('a signed-in dock renders tabs and no resizable split', async ({ page }) => {

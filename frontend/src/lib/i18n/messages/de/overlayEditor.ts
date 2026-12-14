@@ -61,6 +61,9 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     emoteScale: 'Emote-Skalierung',
     emoteScaleNote:
       'Die Emote-Skalierung betrifft Drittanbieter-Emotes (7TV, BTTV, FFZ). Standard-Emoji sind nicht betroffen.',
+    overlayScale: 'Gesamtgröße',
+    overlayScaleNote:
+      'Skaliert den ganzen Chat: Text, Avatare, Badges, Emotes und Abstände gemeinsam. Erhöhe sie, wenn der Chat in einer großen Browser-Quelle zu klein zum Lesen ist.',
   },
   events: {
     sizeModifier: 'Größenfaktor',
@@ -715,6 +718,9 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     feedAnchorBottom: 'Untere Kante — Feed wächst nach oben',
     feedAnchorHint:
       'An welcher Kante des Overlays der Feed sitzt, solange er nicht voll ist. Ankere ihn unten und jede neue Nachricht schiebt die älteren nach oben.',
+    showAutoModHolds: 'Von Twitch-AutoMod zurückgehaltene Nachrichten im Chat anzeigen',
+    showAutoModHoldsHint:
+      'Zurückgehaltene Nachrichten erscheinen im Chat-Feed mit einem Button zum Freigeben und einem zum Ablehnen. Nur du siehst sie, angemeldet als Overlay-Owner; Zuschauer und anonyme OBS-Quellen sehen sie nie. Nur Twitch, und das Moderations-Log muss in der Monitor-Ansicht aktiviert sein.',
     entryAnimationLabel: 'Einblend-Animation',
     entryAnimationHint: 'Wie neue Nachrichten auf dem Overlay erscheinen',
     animationDefault: 'Fade + nach oben gleiten (Standard)',
@@ -820,9 +826,6 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     themeModern: 'Modern',
     scrollSpeedLabel: 'Scroll-Geschwindigkeit (Pixel pro Sekunde, 1-100)',
     currentValue: 'Aktuell: {value}',
-    durationLabel: 'Anzeigedauer (Sekunden)',
-    durationHint:
-      'Wie lange der Abspann mindestens läuft, bevor er von vorn beginnt (10-300 Sekunden). Ein längerer Abspann scrollt erst bis zum Ende und wartet dann die Pause ab.',
     restartDelayLabel: 'Pause vor dem Neustart (Sekunden)',
     restartDelayHint:
       'Wie lange das Ende des Abspanns stehen bleibt, bevor er von vorn beginnt (0-3600 Sekunden).',

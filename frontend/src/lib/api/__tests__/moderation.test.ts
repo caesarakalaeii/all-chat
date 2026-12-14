@@ -29,6 +29,7 @@ vi.mock('@/lib/api/client', async () => {
 import { ApiError } from '@/lib/api/client'
 import {
   boundInviteAccount,
+  buildResolveAutoModRequest,
   delegationErrorCode,
   isModerationReauthError,
   moderationActionCode,
@@ -119,6 +120,36 @@ describe('boundInviteAccount', () => {
       code: 'already_moderator',
     })
     expect(boundInviteAccount(err)).toBeNull()
+  })
+})
+
+describe('automod resolve', () => {
+  it('builds the body off the hold frame identifiers', () => {
+    expect(buildResolveAutoModRequest('streamer', 'held-1', 'approve')).toEqual({
+      platform: 'twitch',
+      channel_id: 'streamer',
+      held_message_id: 'held-1',
+      decision: 'approve',
+    })
+    expect(buildResolveAutoModRequest('streamer', 'held-1', 'deny').decision).toBe('deny')
+  })
+
+  it('posts to the per-overlay automod endpoint with an Idempotency-Key header', async () => {
+    client.post.mockResolvedValue({ status: 'ok' })
+    const result = await moderationApi.resolveAutoMod(
+      'ov-1',
+      buildResolveAutoModRequest('streamer', 'held-1', 'deny')
+    )
+    const [path, body, headers] = client.post.mock.calls[0]
+    expect(path).toBe('/api/v1/moderation/overlays/ov-1/automod')
+    expect(body).toEqual({
+      platform: 'twitch',
+      channel_id: 'streamer',
+      held_message_id: 'held-1',
+      decision: 'deny',
+    })
+    expect(Object.keys(headers as Record<string, string>)).toContain('Idempotency-Key')
+    expect(result).toEqual({ status: 'ok' })
   })
 })
 

@@ -432,7 +432,7 @@ export const marketing: LocaleNamespace<'marketing'> = {
     connectPatreon: 'Schon Patron? Patreon verbinden',
     moderationTitle: 'Moderiere aus deinem Overlay',
     moderationBody:
-      'Moderiere direkt aus der Monitor-Ansicht — kein zweites Dashboard. Löschen, Timeout, Bann und Entbannung auf Twitch, Kick und Discord; Timeout und Bann auf YouTube. (TikTok bietet keine Moderations-API.)',
+      'Moderiere direkt aus der Monitor-Ansicht — kein zweites Dashboard. Löschen, Timeout, Bann und Entbannung auf Twitch, Kick und Discord; Timeout und Bann auf YouTube. Von Twitch-AutoMod zurückgehaltene Nachrichten mit einem Klick freigeben oder ablehnen. (TikTok bietet keine Moderations-API.)',
     moderatorsTitle: 'Lass deine Moderatoren helfen',
     moderatorsBody:
       'Übergib die Monitor-Ansicht den Moderatoren, denen du schon vertraust. Sie handeln mit ihren eigenen Plattform-Konten, sodass Twitch, YouTube und Kick ihre Moderator-Rolle bei jeder Aktion prüfen — und sie brauchen keinen eigenen Plan.',

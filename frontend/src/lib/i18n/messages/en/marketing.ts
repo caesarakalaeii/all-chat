@@ -477,7 +477,7 @@ export const marketing = {
     connectPatreon: 'Already a patron? Connect Patreon',
     moderationTitle: 'Moderate from your overlay',
     moderationBody:
-      'Moderate straight from the monitor view — no second dashboard. Delete, timeout, ban and unban on Twitch, Kick and Discord; timeout and ban on YouTube. (TikTok has no moderation API.)',
+      'Moderate straight from the monitor view — no second dashboard. Delete, timeout, ban and unban on Twitch, Kick and Discord; timeout and ban on YouTube. Approve or deny Twitch AutoMod holds with one click. (TikTok has no moderation API.)',
     moderatorsTitle: 'Let your moderators help',
     moderatorsBody:
       'Hand the monitor view to the moderators you already trust. They act with their own platform accounts, so Twitch, YouTube and Kick check their moderator role on every action — and they never need a plan of their own.',

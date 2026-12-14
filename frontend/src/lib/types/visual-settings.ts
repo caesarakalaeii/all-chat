@@ -182,6 +182,7 @@ export interface VisualSettings {
   avatarSize?: string // --chat-avatar-size
   badgeSize?: string // --chat-badge-size
   emoteScale?: string // --chat-emote-scale
+  overlayScale?: string // --chat-overlay-scale (unitless zoom over the whole feed)
 
   // Platform accent colors. No stylesheet consumes these variables and no theme
   // reads them, so they are delivered as forced `color`/`fill` rules on that

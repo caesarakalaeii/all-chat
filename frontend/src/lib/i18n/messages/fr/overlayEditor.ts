@@ -61,6 +61,9 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     emoteScale: 'Échelle des emotes',
     emoteScaleNote:
       "L'échelle des emotes s'applique aux emotes tierces (7TV, BTTV, FFZ). Les emojis standard ne sont pas concernés.",
+    overlayScale: 'Taille globale',
+    overlayScaleNote:
+      'Redimensionne tout le chat : texte, avatars, badges, emotes et espacements ensemble. Augmentez-la si le chat est trop petit pour être lu dans une grande source navigateur.',
   },
   events: {
     sizeModifier: 'Modificateur de taille',
@@ -713,6 +716,9 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     feedAnchorBottom: 'Bord inférieur — le flux grandit vers le haut',
     feedAnchorHint:
       "Le bord de l'overlay sur lequel le flux se place quand il n'est pas plein. Ancrez-le en bas et chaque nouveau message pousse les plus anciens vers le haut.",
+    showAutoModHolds: 'Afficher les messages retenus par AutoMod dans le chat',
+    showAutoModHoldsHint:
+      "Les messages retenus apparaissent dans le flux de chat avec un bouton pour approuver et un pour refuser. Vous seul les voyez — connecté en tant que propriétaire de l'overlay ; les spectateurs et les sources OBS anonymes ne les voient jamais. Twitch uniquement, et le journal de modération doit être activé dans la vue Moniteur.",
     entryAnimationLabel: "Animation d'entrée",
     entryAnimationHint: "Comment les nouveaux messages apparaissent sur l'overlay",
     animationDefault: 'Fondu + glissement vers le haut (par défaut)',
@@ -820,9 +826,6 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     themeModern: 'Moderne',
     scrollSpeedLabel: 'Vitesse de défilement (pixels par seconde, 1-100)',
     currentValue: 'Actuel : {value}',
-    durationLabel: "Durée d'affichage (secondes)",
-    durationHint:
-      "La durée minimale du générique avant qu'il ne recommence (10-300 secondes). Un générique trop long pour tenir dans ce temps défile jusqu'à la fin et attend d'abord la fin de la pause.",
     restartDelayLabel: 'Pause avant de recommencer (secondes)',
     restartDelayHint:
       "Combien de temps la fin du générique reste à l'écran avant qu'il ne recommence (0-3600 secondes).",

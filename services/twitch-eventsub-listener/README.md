@@ -170,9 +170,9 @@ the *broadcaster's* grant at creation time, so a channel whose owner has not con
 4xx scope error — logged at Info and counted as a scope error, not a failure. The grant is the nine
 scopes behind the owner's `?actions=modlog` re-consent (auth-service): the eight `moderator:read:*`
 scopes `channel.moderate` v2 requires, plus **`moderator:manage:automod`**. That last one looks
-wrong on a read-only feature and it is not an oversight: Twitch requires it to create an
+wrong on a read-only service and it is not an oversight: Twitch requires it to create an
 `automod.message.hold` subscription and offers no read-only alternative. This service only reads —
-there is no approve/deny call anywhere in it.
+the approve/deny write path lives in moderation-service (`POST /api/v1/moderation/overlays/:id/automod`).
 
 Like every event subscription here, these are created once when a channel is first tracked, so a
 grant made afterwards takes effect on the next channel (re)sync — a leader change, pod restart, or
