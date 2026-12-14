@@ -205,7 +205,7 @@ export const guides: LocaleNamespace<'guides'> = {
     platformsCssLinkText: 'CSS personalizado',
     moderationHeading: 'Un solo lugar para moderar',
     moderationBody:
-      'El monitor de chat muestra juntas todas las plataformas. Desde él puedes eliminar mensajes, expulsar temporalmente, banear y desbanear en Twitch, Kick y Discord, y expulsar temporalmente y banear en YouTube, siempre en la plataforma de la que viene el mensaje. TikTok no tiene API de moderación. Moderar desde All-Chat es una función {premium}, y puedes dar acceso al monitor a tus moderadores.',
+      'El monitor de chat muestra juntas todas las plataformas. Desde él puedes eliminar mensajes, expulsar temporalmente, banear y desbanear en Twitch, Kick y Discord, y expulsar temporalmente y banear en YouTube, siempre en la plataforma de la que viene el mensaje. Los mensajes que AutoMod de Twitch retiene para revisión se aprueban o rechazan ahí con un clic; YouTube no tiene API para los mensajes que retiene. TikTok no tiene API de moderación. Moderar desde All-Chat es una función {premium}, y puedes dar acceso al monitor a tus moderadores.',
     moderationDock: 'Mantén el monitor dentro de OBS con la {guide}.',
     moderationDockLinkText: 'guía del dock de chat para OBS',
     engagementHeading: 'Encuestas y predicciones entre plataformas',

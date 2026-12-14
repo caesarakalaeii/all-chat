@@ -204,7 +204,7 @@ export const guides: LocaleNamespace<'guides'> = {
     platformsCssLinkText: 'CSS personnalisé',
     moderationHeading: 'Un seul endroit pour modérer',
     moderationBody:
-      "Le moniteur de chat liste toutes les plateformes ensemble. Depuis celui-ci, vous pouvez supprimer, exclure temporairement, bannir et débannir sur Twitch, Kick et Discord, et exclure temporairement et bannir sur YouTube, chaque action s'appliquant sur la plateforme d'où vient le message. TikTok n'a pas d'API de modération. Modérer depuis All-Chat est une fonctionnalité {premium}, et vous pouvez confier le moniteur à vos modérateurs.",
+      "Le moniteur de chat liste toutes les plateformes ensemble. Depuis celui-ci, vous pouvez supprimer, exclure temporairement, bannir et débannir sur Twitch, Kick et Discord, et exclure temporairement et bannir sur YouTube, chaque action s'appliquant sur la plateforme d'où vient le message. Les messages qu'AutoMod retient pour vérification sur Twitch s'y approuvent ou s'y refusent en un clic ; YouTube n'a pas d'API pour les messages qu'il retient. TikTok n'a pas d'API de modération. Modérer depuis All-Chat est une fonctionnalité {premium}, et vous pouvez confier le moniteur à vos modérateurs.",
     moderationDock: 'Gardez le moniteur dans OBS grâce au {guide}.',
     moderationDockLinkText: 'guide du dock de chat OBS',
     engagementHeading: 'Sondages et prédictions sur toutes les plateformes',

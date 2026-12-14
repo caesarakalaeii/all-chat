@@ -218,7 +218,7 @@ export const guides = {
     platformsCssLinkText: 'custom CSS',
     moderationHeading: 'One place to moderate',
     moderationBody:
-      'The chat monitor lists every platform together. From it you can delete, time out, ban and unban on Twitch, Kick and Discord, and time out and ban on YouTube, each applied on the platform the message came from. TikTok has no moderation API. Moderating from All-Chat is a {premium} feature, and you can hand the monitor to your moderators.',
+      'The chat monitor lists every platform together. From it you can delete, time out, ban and unban on Twitch, Kick and Discord, and time out and ban on YouTube, each applied on the platform the message came from. Messages Twitch AutoMod holds for review can be approved or denied there with one click; YouTube has no API for the messages it holds. TikTok has no moderation API. Moderating from All-Chat is a {premium} feature, and you can hand the monitor to your moderators.',
     moderationDock: 'Keep the monitor inside OBS with the {guide}.',
     moderationDockLinkText: 'OBS chat dock guide',
     engagementHeading: 'Polls and predictions across platforms',
