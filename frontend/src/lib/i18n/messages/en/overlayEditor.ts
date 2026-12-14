@@ -70,6 +70,9 @@ export const overlayEditor = {
     emoteScale: 'Emote scale',
     emoteScaleNote:
       'Emote scale applies to third-party emotes (7TV, BTTV, FFZ). Standard emoji are not affected.',
+    overlayScale: 'Overall size',
+    overlayScaleNote:
+      'Scales the whole chat: text, avatars, badges, emotes and spacing together. Raise it when the chat is too small to read on a large browser source.',
   },
   events: {
     sizeModifier: 'Size modifier',
@@ -913,9 +916,6 @@ export const overlayEditor = {
     scrollSpeedLabel: 'Scroll Speed (pixels per second, 1-100)',
     // Shared by the scroll-speed and opacity sliders.
     currentValue: 'Current: {value}',
-    durationLabel: 'Display Duration (seconds)',
-    durationHint:
-      'The shortest time the roll runs before it starts over (10-300 seconds). A roll too long to fit scrolls to its end and waits out the pause first.',
     restartDelayLabel: 'Pause Before Restart (seconds)',
     restartDelayHint:
       'How long the end of the roll stays on screen before it starts over (0-3600 seconds).',

@@ -115,4 +115,13 @@ describe('SizingGroup', () => {
     fireEvent.change(sliders[2], { target: { value: '1.5' } })
     expect(onChange).toHaveBeenCalledWith({ emoteScale: '1.5' })
   })
+
+  it('overall size scales the whole feed with a unitless factor', () => {
+    const onChange = vi.fn()
+    render(<SizingGroup visualSettings={{}} onChange={onChange} />)
+    const slider = screen.getByLabelText(/Overall size/) as HTMLInputElement
+    expect(slider.value).toBe('1')
+    fireEvent.change(slider, { target: { value: '2' } })
+    expect(onChange).toHaveBeenCalledWith({ overlayScale: '2' })
+  })
 })

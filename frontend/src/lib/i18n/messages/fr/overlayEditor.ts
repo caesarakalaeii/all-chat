@@ -61,6 +61,9 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     emoteScale: 'Échelle des emotes',
     emoteScaleNote:
       "L'échelle des emotes s'applique aux emotes tierces (7TV, BTTV, FFZ). Les emojis standard ne sont pas concernés.",
+    overlayScale: 'Taille globale',
+    overlayScaleNote:
+      'Redimensionne tout le chat : texte, avatars, badges, emotes et espacements ensemble. Augmentez-la si le chat est trop petit pour être lu dans une grande source navigateur.',
   },
   events: {
     sizeModifier: 'Modificateur de taille',
@@ -820,9 +823,6 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     themeModern: 'Moderne',
     scrollSpeedLabel: 'Vitesse de défilement (pixels par seconde, 1-100)',
     currentValue: 'Actuel : {value}',
-    durationLabel: "Durée d'affichage (secondes)",
-    durationHint:
-      "La durée minimale du générique avant qu'il ne recommence (10-300 secondes). Un générique trop long pour tenir dans ce temps défile jusqu'à la fin et attend d'abord la fin de la pause.",
     restartDelayLabel: 'Pause avant de recommencer (secondes)',
     restartDelayHint:
       "Combien de temps la fin du générique reste à l'écran avant qu'il ne recommence (0-3600 secondes).",

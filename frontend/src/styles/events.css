@@ -468,6 +468,9 @@
   .overlay-preview-body {
     padding: var(--chat-overlay-padding, 1rem);
     gap: var(--chat-message-gap, 0.75rem);
+    /* Overall size: scales text, avatars, badges, emotes and spacing together,
+       so a large browser source reads as large as a small one. 1 is a no-op. */
+    zoom: var(--chat-overlay-scale, 1);
   }
   /* `.scroll-anchor` is excluded everywhere in this block. It is the invisible
      auto-scroll sentinel the overlay pages render next to the newest message,
@@ -698,6 +701,12 @@
      scrolled, very visible once `feed_anchor: 'bottom'` parks the stack on an
      edge (#729) — and it moves to the TOP of the stack when
      `invert_message_order` puts the sentinel first. */
+
+  /* ── Overall size ───────────────────────────────────────────────────────
+     Same as the preview block: one factor over the whole feed. */
+  .overlay-live-body {
+    zoom: var(--chat-overlay-scale, 1);
+  }
 
   /* ── Message spacing (space-y-3 → message gap) ─────────────────────────
      Both halves skip the sentinel — see the preview block above. */

@@ -189,6 +189,7 @@ const CSS_VARIABLES: readonly CssVar[] = [
     effectKey: 'docs.guideCssVars.chatUsernameFontWeight',
   },
   { name: '--chat-emote-scale', default: '1', effectKey: 'docs.guideCssVars.chatEmoteScale' },
+  { name: '--chat-overlay-scale', default: '1', effectKey: 'docs.guideCssVars.chatOverlayScale' },
   { name: '--chat-show-avatars', default: 'block', effectKey: 'docs.guideCssVars.chatShowAvatars' },
   { name: '--chat-show-badges', default: 'flex', effectKey: 'docs.guideCssVars.chatShowBadges' },
   {

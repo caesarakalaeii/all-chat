@@ -440,6 +440,7 @@ export const docs = {
     chatAvatarSize: 'Avatar width and height.',
     chatUsernameFontSize: 'Username size.',
     chatEmoteScale: 'Emote size multiplier.',
+    chatOverlayScale: 'Size multiplier for the whole chat (text, avatars, badges, emotes, spacing).',
     chatShowAvatars: 'Set to none to hide avatars.',
     chatShowBadges: 'Set to none to hide badges.',
     chatShowTimestamps: 'Set to none to hide timestamps.',

@@ -418,6 +418,7 @@ export const docs: LocaleNamespace<'docs'> = {
     chatAvatarSize: 'Ancho y alto del avatar.',
     chatUsernameFontSize: 'Tamaño del nombre de usuario.',
     chatEmoteScale: 'Multiplicador del tamaño de los emotes.',
+    chatOverlayScale: 'Multiplicador del tamaño de todo el chat (texto, avatares, insignias, emotes, espaciado).',
     chatShowAvatars: 'Ponlo en none para ocultar los avatares.',
     chatShowBadges: 'Ponlo en none para ocultar las insignias.',
     chatShowTimestamps: 'Ponlo en none para ocultar las marcas de tiempo.',
