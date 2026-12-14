@@ -38,7 +38,7 @@
     "lucide-react": "^1.73.0",
     "next": "^16.4.6",
     "react": "^19.3.1",
-    "react-colorful": "^5.8.2",
+    "react-colorful": "^5.9.0",
     "react-dom": "^19.3.1",
     "sharp": "^0.35.5",
     "tailwind-merge": "^3.7.1",
