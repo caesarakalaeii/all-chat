@@ -264,6 +264,19 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     sharedBadge: 'geteilt',
   },
 
+  // Freigeben/Ablehnen einer ausstehenden Twitch-AutoMod-Meldung (Monitor-Chat,
+  // Aktivität und das OBS-Overlay des Owners).
+  automod: {
+    approve: 'Zurückgehaltene Nachricht freigeben',
+    deny: 'Zurückgehaltene Nachricht ablehnen',
+    approved: 'Zurückgehaltene Nachricht freigegeben',
+    denied: 'Zurückgehaltene Nachricht abgelehnt',
+    // Twitch hält die Nachricht nicht mehr zurück: jemand anderes hat sie
+    // entschieden, oder sie ist zwischen Frame und Klick abgelaufen.
+    notPending: 'Bereits entschieden oder abgelaufen',
+    resolveFailed: 'Zurückgehaltene Nachricht konnte nicht entschieden werden',
+  },
+
   observability: {
     eventTiktokSubscriptions: 'TikTok-Subs',
     eventTiktokSuperFans: 'TikTok Super Fans',
@@ -459,7 +472,7 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     comingSoonFor: '(kommt bald für {platform})',
 
     modLogOptIn:
-      'Zeige Twitch-Moderationsaktionen und AutoMod-Halte in diesem Aktivitäts-Feed. Twitch verlangt eine AutoMod-\u201eVerwalten\u201c-Berechtigung, um uns gehaltene Nachrichten überhaupt zu schicken \u2014 All-Chat liest sie nur; Freigabe-/Ablehnen-Buttons gibt es noch nicht.',
+      'Zeige Twitch-Moderationsaktionen und AutoMod-Halte in diesem Aktivitäts-Feed. Twitch verlangt eine AutoMod-\u201eVerwalten\u201c-Berechtigung, um uns gehaltene Nachrichten überhaupt zu schicken \u2014 mit ihr kannst du jeden Halte per Klick freigeben oder ablehnen, solange er aussteht.',
     enableModLog: 'Moderations- & AutoMod-Events anzeigen',
 
     // Die Einwilligung gewährt nur channel:read:ads (ein Lesezugriff), deshalb benennt

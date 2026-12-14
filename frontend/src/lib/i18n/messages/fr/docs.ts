@@ -263,6 +263,9 @@ export const docs: LocaleNamespace<'docs'> = {
     moderationEnable:
       'La première fois, utilisez {enable} pour accorder les autorisations supplémentaires (pour Discord, vous réinvitez le bot). Modérer depuis votre overlay est une fonctionnalité {premium}.',
     moderationEnableEmphasis: "Activer la modération et l'envoi de messages",
+    moderationAutoMod:
+      "{automod} : sur Twitch, une fois le journal de modération activé dans le moniteur, chaque message qu'AutoMod retient pour vérification apparaît dans le fil d'activité avec une coche verte pour l'approuver et une croix rouge pour le refuser. Activez {setting} dans les réglages Messages d'un overlay et ils apparaissent aussi directement dans le chat de cet overlay, uniquement pour vous, connecté en tant que propriétaire, jamais pour les spectateurs. YouTube n'a pas d'API pour les messages qu'il retient pour vérification, donc cela ne fonctionne que sur Twitch.",
+    moderationAutoModEmphasis: 'Messages retenus par AutoMod',
     streamInfoBody:
       "Modifie le titre et la catégorie de ton stream depuis la vue moniteur avec {streamInfo}. Twitch et Kick prennent en charge le titre et la catégorie ; YouTube le titre et la description du direct, sans catégorie de jeu. La modification est une fonctionnalité {premium}, et une modératrice déléguée ne peut le faire que si la streameuse l'accorde par modératrice dans {moderators}.",
     streamInfoEmphasis: 'Infos du stream',
@@ -423,7 +426,8 @@ export const docs: LocaleNamespace<'docs'> = {
     chatAvatarSize: "Largeur et hauteur de l'avatar.",
     chatUsernameFontSize: "Taille du nom d'utilisateur.",
     chatEmoteScale: 'Multiplicateur de taille des emotes.',
-    chatOverlayScale: 'Multiplicateur de taille de tout le chat (texte, avatars, badges, emotes, espacements).',
+    chatOverlayScale:
+      'Multiplicateur de taille de tout le chat (texte, avatars, badges, emotes, espacements).',
     chatShowAvatars: 'Mettre à none pour masquer les avatars.',
     chatShowBadges: 'Mettre à none pour masquer les badges.',
     chatShowTimestamps: 'Mettre à none pour masquer les horodatages.',

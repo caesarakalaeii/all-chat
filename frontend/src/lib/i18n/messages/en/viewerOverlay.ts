@@ -290,6 +290,19 @@ export const viewerOverlay = {
     sharedBadge: 'shared',
   },
 
+  // Approve/deny on a pending Twitch AutoMod hold (monitor chat rows, activity
+  // rows and the owner's OBS overlay).
+  automod: {
+    approve: 'Approve held message',
+    deny: 'Deny held message',
+    approved: 'Held message approved',
+    denied: 'Held message denied',
+    // Twitch no longer holds the message pending: someone else resolved it, or
+    // it expired between the frame and the click.
+    notPending: 'Already resolved or expired',
+    resolveFailed: 'Could not resolve the held message',
+  },
+
   observability: {
     sources: 'Sources ({count})',
     configuredEvents: 'Configured Events',
@@ -499,10 +512,10 @@ export const viewerOverlay = {
     comingSoonFor: '(coming soon for {platform})',
 
     // The scope note is not padding: the consent screen asks for
-    // moderator:manage:automod, which on a read-only feature looks like a
-    // mistake and gets declined.
+    // moderator:manage:automod, which is what lets All-Chat show each held
+    // message and resolve it with one click.
     modLogOptIn:
-      'Show Twitch moderation actions and AutoMod holds in this activity feed. Twitch requires an AutoMod \u201cmanage\u201d permission to send us held messages at all \u2014 All-Chat only reads them; there are no approve/deny buttons yet.',
+      'Show Twitch moderation actions and AutoMod holds in this activity feed. Twitch requires an AutoMod \u201cmanage\u201d permission to send us held messages at all \u2014 with it, you can approve or deny each hold while it waits.',
     enableModLog: 'Show moderation & AutoMod events',
 
     // The consent grants only channel:read:ads (a read), so the copy spells out the

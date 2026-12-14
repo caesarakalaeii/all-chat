@@ -295,6 +295,10 @@ export const EDITOR_SECTIONS: EditorSection[] = [
       { label: 'Avatar size', keywords: 'profile picture' },
       { label: 'Badge size', keywords: 'mod sub vip' },
       { label: 'Emote scale', keywords: '7tv bttv ffz size big' },
+      {
+        label: 'Overall size',
+        keywords: 'scale zoom bigger larger small text readable 4k browser source',
+      },
     ],
   },
   {
@@ -358,6 +362,11 @@ export const EDITOR_SECTIONS: EditorSection[] = [
         label: 'Feed Anchor',
         keywords: 'bottom anchor upward grow start position align edge direction top',
         anchorId: 'feedAnchor',
+      },
+      {
+        label: 'Show AutoMod holds',
+        keywords: 'twitch automod hold held pending approve deny moderation inline',
+        anchorId: 'showAutoModHolds',
       },
       {
         label: 'Entry Animation',

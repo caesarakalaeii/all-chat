@@ -191,6 +191,15 @@ export interface DisplaySettings {
   notification_sound_url?: string
   notification_sound_volume?: number
   notification_sound_cooldown?: number
+  /**
+   * Pending Twitch AutoMod holds render inline in the chat feed (monitor Chat
+   * panel, and the OBS overlay of a signed-in owner). Absent = false: holds
+   * then appear only in the monitor's activity log. Owner-only by transport —
+   * the gateway sends mod_action frames to verified-owner sockets only — so
+   * viewers and anonymous OBS sources never see them regardless of this
+   * toggle.
+   */
+  show_automod_holds?: boolean
 
   // --- Phase 13: Text-to-speech (D-24) ---
 

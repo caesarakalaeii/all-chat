@@ -264,6 +264,19 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     sharedBadge: 'compartido',
   },
 
+  // Aprobar/rechazar un mensaje retenido por AutoMod (chat del monitor,
+  // actividad y el overlay OBS del propietario).
+  automod: {
+    approve: 'Aprobar el mensaje retenido',
+    deny: 'Rechazar el mensaje retenido',
+    approved: 'Mensaje retenido aprobado',
+    denied: 'Mensaje retenido rechazado',
+    // Twitch ya no retiene el mensaje: otra persona lo decidió, o caducó
+    // entre la trama y el clic.
+    notPending: 'Ya resuelto o caducado',
+    resolveFailed: 'No se pudo decidir el mensaje retenido',
+  },
+
   observability: {
     sources: 'Fuentes ({count})',
     configuredEvents: 'Eventos configurados',
@@ -457,7 +470,7 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     comingSoonFor: '(próximamente para {platform})',
 
     modLogOptIn:
-      'Muestra las acciones de moderación de Twitch y las retenciones de AutoMod en este feed de actividad. Twitch exige un permiso de «gestión» de AutoMod para enviarnos siquiera los mensajes retenidos: All-Chat solo los lee; todavía no hay botones para aprobar o rechazar.',
+      'Muestra las acciones de moderación de Twitch y las retenciones de AutoMod en este feed de actividad. Twitch exige un permiso de «gestión» de AutoMod para enviarnos siquiera los mensajes retenidos: con él puedes aprobar o rechazar cada retención mientras espera.',
     enableModLog: 'Mostrar eventos de moderación y AutoMod',
 
     adBreaksOptIn:

@@ -261,6 +261,9 @@ export const docs: LocaleNamespace<'docs'> = {
     moderationEnable:
       'La primera vez, usa {enable} para conceder los permisos adicionales (en Discord tienes que volver a invitar al bot). Moderar desde tu overlay es una función {premium}.',
     moderationEnableEmphasis: 'Activar moderación y envío al chat',
+    moderationAutoMod:
+      '{automod}: en Twitch, con el registro de moderación activado en el monitor, cada mensaje que AutoMod retiene para revisión aparece en el feed de actividad con un check verde para aprobarlo y una X roja para rechazarlo. Activa {setting} en los ajustes de Mensajes de un overlay y también aparecen directamente en el chat de ese overlay, solo para ti con sesión iniciada como propietario, nunca para los espectadores. YouTube no tiene API para los mensajes que retiene para revisión, así que solo funciona en Twitch.',
+    moderationAutoModEmphasis: 'Mensajes retenidos por AutoMod',
     streamInfoBody:
       'Cambia el título y la categoría de tu directo desde la vista de monitor con {streamInfo}. Twitch y Kick admiten título y categoría; YouTube el título y la descripción del directo, sin categoría de juego. Editar es una función {premium}, y una moderadora delegada solo puede hacerlo si la streamer lo concede por moderadora en {moderators}.',
     streamInfoEmphasis: 'Datos del directo',
@@ -418,7 +421,8 @@ export const docs: LocaleNamespace<'docs'> = {
     chatAvatarSize: 'Ancho y alto del avatar.',
     chatUsernameFontSize: 'Tamaño del nombre de usuario.',
     chatEmoteScale: 'Multiplicador del tamaño de los emotes.',
-    chatOverlayScale: 'Multiplicador del tamaño de todo el chat (texto, avatares, insignias, emotes, espaciado).',
+    chatOverlayScale:
+      'Multiplicador del tamaño de todo el chat (texto, avatares, insignias, emotes, espaciado).',
     chatShowAvatars: 'Ponlo en none para ocultar los avatares.',
     chatShowBadges: 'Ponlo en none para ocultar las insignias.',
     chatShowTimestamps: 'Ponlo en none para ocultar las marcas de tiempo.',

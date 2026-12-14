@@ -91,6 +91,23 @@ import { resolveOverlayKind } from '@/lib/utils/overlayKind'
 import { AlertPlayer, useAlertQueue } from '@/components/overlays/AlertBox'
 import { GoalBar, useGoal } from '@/components/overlays/GoalBar'
 import { LeaderboardList, useListBoard } from '@/components/overlays/LeaderboardList'
+import { AutoModHoldButtons } from '@/components/overlay/AutoModHoldButtons'
+import { ShieldAlert } from 'lucide-react'
+import {
+  buildResolveAutoModRequest,
+  isModerationReauthError,
+  moderationActionCode,
+  moderationApi,
+} from '@/lib/api/moderation'
+import type { ModerationCapabilities } from '@/lib/types/moderation'
+import {
+  canResolveAutoModHold,
+  inlineAutoModHolds,
+  isPendingAutoModHold,
+  mergeAutoModResolution,
+  toModActionEntry,
+  type ModEntryData,
+} from '@/lib/utils/overlayViewModel'
 
 // Fonts are proxied through /font-proxy/css so end-user IPs never reach Google
 // (DSGVO / "Google Fonts Urteil" LG München 2022-01-20, Az. 3 O 17493/20).
@@ -387,6 +404,62 @@ export default function OBSOverlayPage({ params }: { params: Promise<{ id: strin
     })
   }, [])
 
+  // Pending Twitch AutoMod holds (display_settings.show_automod_holds). The
+  // gateway sends mod_action frames only to sockets that proved ownership, so an
+  // anonymous OBS source never receives one; the toggle then decides whether
+  // this overlay shows them at all. A resolution folds into its hold and the
+  // filter drops it, so only holds still waiting on a decision are kept.
+  const [autoModHolds, setAutoModHolds] = useState<ModEntryData[]>([])
+  const onModAction = useCallback(
+    (metadata: Record<string, unknown>, source: 'replay' | 'live', channelId?: string) => {
+      const entry = toModActionEntry(metadata, source, Date.now(), channelId)
+      if (entry?.kind !== 'automod') return
+      setAutoModHolds((prev) => mergeAutoModResolution(prev, entry).filter(isPendingAutoModHold))
+    },
+    []
+  )
+  const dropAutoModHold = useCallback((heldMessageId: string) => {
+    setAutoModHolds((prev) => prev.filter((hold) => hold.heldMessageId !== heldMessageId))
+  }, [])
+  const [autoModCapabilities, setAutoModCapabilities] = useState<ModerationCapabilities | null>(
+    null
+  )
+  const [resolvingHoldIds, setResolvingHoldIds] = useState<ReadonlySet<string>>(new Set())
+  // Same request and error handling as the chat monitor. No optimistic close:
+  // the automod_resolved frame removes the row.
+  const handleAutoModDecision = useCallback(
+    (hold: ModEntryData, decision: 'approve' | 'deny') => {
+      const heldMessageId = hold.heldMessageId
+      if (!heldMessageId || !hold.channelId) return
+      setResolvingHoldIds((prev) => new Set(prev).add(heldMessageId))
+      moderationApi
+        .resolveAutoMod(id, buildResolveAutoModRequest(hold.channelId, heldMessageId, decision))
+        .catch((err) => {
+          if (isModerationReauthError(err)) {
+            toastManager.add({
+              title: t('viewerOverlay.monitor.reauthNeededToast', { platform: 'twitch' }),
+              type: 'error',
+            })
+          } else if (moderationActionCode(err) === 'automod_not_pending') {
+            // Resolved elsewhere or expired: nothing is left to decide, and an
+            // expiry sends no resolution frame to close the row.
+            dropAutoModHold(heldMessageId)
+            toastManager.add({ title: t('viewerOverlay.automod.notPending'), type: 'error' })
+          } else {
+            toastManager.add({ title: t('viewerOverlay.automod.resolveFailed'), type: 'error' })
+          }
+        })
+        .finally(() => {
+          setResolvingHoldIds((prev) => {
+            const next = new Set(prev)
+            next.delete(heldMessageId)
+            return next
+          })
+        })
+    },
+    [id, t, dropAutoModHold]
+  )
+
   // Render-only "disconnect-protection" mode (?passive=true): a 24/7 OBS instance
   // stays connected for rendering but does NOT assert overlay demand, so it never
   // starts YouTube discovery (and the 1h give-up) while the streamer is offline.
@@ -409,11 +482,37 @@ export default function OBSOverlayPage({ params }: { params: Promise<{ id: strin
     onChat,
     onMessageUpdate,
     onDeletion,
+    onModAction,
     onAlert: alertQueue.enqueue,
     onGoal: goal.onGoal,
     onListUpdate: listBoard.onListUpdate,
     passive,
   })
+
+  const shownAutoModHolds = inlineAutoModHolds(
+    autoModHolds,
+    config?.display_settings?.show_automod_holds === true
+  )
+  // Capabilities decide whether the approve/deny buttons render. Fetched only
+  // once a hold is actually shown, so an ordinary OBS source never calls the
+  // authenticated moderation API.
+  const needsAutoModCapabilities = shownAutoModHolds.length > 0 && autoModCapabilities === null
+  useEffect(() => {
+    if (!needsAutoModCapabilities) return
+    let cancelled = false
+    moderationApi
+      .getCapabilities(id)
+      .then((caps) => {
+        if (!cancelled) setAutoModCapabilities(caps)
+      })
+      .catch(() => {
+        // No buttons then; the held messages still show.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [needsAutoModCapabilities, id])
+  const canResolveHolds = canResolveAutoModHold(autoModCapabilities)
 
   // Interpret the public config into display state + sound/TTS hydration. Runs
   // on first load and on every 30s refresh (config is a fresh object each time).
@@ -679,7 +778,7 @@ export default function OBSOverlayPage({ params }: { params: Promise<{ id: strin
   }, [feedLayout])
   useEffect(() => {
     scrollToNewest()
-  }, [messages, scrollToNewest])
+  }, [messages, shownAutoModHolds.length, scrollToNewest])
 
   // Auto-remove messages once their own display duration elapses. Each row's
   // expiry is anchored to its arrival time (arrivalTimesRef), so a reschedule
@@ -819,6 +918,37 @@ export default function OBSOverlayPage({ params }: { params: Promise<{ id: strin
     return <LeaderboardList top={listBoard.top} />
   }
 
+  // Pending holds in the overlay's own white-on-slate bubble palette: the row
+  // sits over the stream, not on an app surface with theme tokens.
+  const autoModHoldRows = orderMessages(shownAutoModHolds, invertMessageOrder).map((hold) => (
+    <div
+      key={hold.heldMessageId}
+      data-automod-hold={hold.heldMessageId}
+      className="flex items-start gap-2 rounded-lg bg-slate-900/90 p-3 shadow-lg backdrop-blur-sm"
+    >
+      <ShieldAlert className="mt-1 h-4 w-4 shrink-0 text-red-400" aria-hidden />
+      <div className="min-w-0 flex-1 break-words text-white">
+        <span className="mr-2 rounded border border-red-400/60 px-1.5 py-0.5 text-[10px] font-semibold text-red-300 uppercase">
+          {t('viewerOverlay.activity.automodHeldBadge')}
+        </span>
+        <span className="font-semibold whitespace-nowrap text-red-300">
+          {hold.username || t('viewerOverlay.activity.someUser')}
+        </span>
+        <span className="text-slate-400">: </span>
+        <span className="italic">{hold.heldText}</span>
+        {hold.automodCategory && (
+          <span className="ml-2 text-xs text-slate-400">{hold.automodCategory}</span>
+        )}
+      </div>
+      {canResolveHolds && (
+        <AutoModHoldButtons
+          busy={hold.heldMessageId !== undefined && resolvingHoldIds.has(hold.heldMessageId)}
+          onDecision={(decision) => handleAutoModDecision(hold, decision)}
+        />
+      )}
+    </div>
+  ))
+
   return (
     /*
      * feedAnchor 'bottom' makes this wrapper a flex column so the message
@@ -909,6 +1039,8 @@ export default function OBSOverlayPage({ params }: { params: Promise<{ id: strin
         {feedLayout.sentinelPosition === 'start' && (
           <div ref={messagesEndRef} className="scroll-anchor" />
         )}
+        {/* Pending holds sit at the newest end of the feed, whichever end that is. */}
+        {invertMessageOrder && autoModHoldRows}
         {orderMessages(messages, invertMessageOrder).map((message) => {
           const isSharedChat = message.metadata?.is_shared_chat === true
           const isEvent = message.event != null
@@ -1173,6 +1305,7 @@ export default function OBSOverlayPage({ params }: { params: Promise<{ id: strin
             </div>
           )
         })}
+        {!invertMessageOrder && autoModHoldRows}
         {feedLayout.sentinelPosition === 'end' && (
           <div ref={messagesEndRef} className="scroll-anchor" />
         )}

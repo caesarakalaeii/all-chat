@@ -713,6 +713,9 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     feedAnchorBottom: 'Borde inferior: el chat crece hacia arriba',
     feedAnchorHint:
       'En qué borde del overlay se sitúa el chat cuando no está lleno. Ánclalo abajo y cada mensaje nuevo empujará los anteriores hacia arriba.',
+    showAutoModHolds: 'Mostrar retenciones de AutoMod en el chat',
+    showAutoModHoldsHint:
+      'Los mensajes retenidos aparecen en el chat con un botón para aprobar y otro para rechazar. Solo los ves tú, con sesión iniciada como propietario del overlay; los espectadores y las fuentes anónimas de OBS nunca los ven. Solo Twitch, y requiere el registro de moderación activado en la vista Monitor.',
     entryAnimationLabel: 'Animación de entrada',
     entryAnimationHint: 'Cómo aparecen los mensajes nuevos en el overlay',
     animationDefault: 'Fundido + deslizamiento hacia arriba (por defecto)',

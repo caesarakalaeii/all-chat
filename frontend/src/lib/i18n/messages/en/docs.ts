@@ -286,6 +286,9 @@ export const docs = {
     moderationEnable:
       'The first time, use {enable} to grant the extra permissions (for Discord you re-invite the bot). Moderating from your overlay is a {premium} feature.',
     moderationEnableEmphasis: 'Enable moderation & chat sending',
+    moderationAutoMod:
+      "{automod}: on Twitch, once the moderation log is on in the monitor, every message AutoMod holds for review shows up in the activity feed with a green check to approve it and a red X to deny it. Turn on {setting} in an overlay's Messages settings and they also appear right in that overlay's chat, only for you signed in as the owner, never for viewers. YouTube has no API for messages it holds for review, so this is Twitch only.",
+    moderationAutoModEmphasis: 'AutoMod holds',
     streamInfoBody:
       "Change the stream's title and category straight from the monitor view with {streamInfo}. Twitch and Kick support title and category; YouTube supports the title and description of the live broadcast, with no game category. Editing stream info is a {premium} feature, and a delegated moderator can do it only when the streamer grants it per moderator under {moderators}.",
     streamInfoEmphasis: 'Stream info',
@@ -440,7 +443,8 @@ export const docs = {
     chatAvatarSize: 'Avatar width and height.',
     chatUsernameFontSize: 'Username size.',
     chatEmoteScale: 'Emote size multiplier.',
-    chatOverlayScale: 'Size multiplier for the whole chat (text, avatars, badges, emotes, spacing).',
+    chatOverlayScale:
+      'Size multiplier for the whole chat (text, avatars, badges, emotes, spacing).',
     chatShowAvatars: 'Set to none to hide avatars.',
     chatShowBadges: 'Set to none to hide badges.',
     chatShowTimestamps: 'Set to none to hide timestamps.',

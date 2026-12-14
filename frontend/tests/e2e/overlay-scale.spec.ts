@@ -64,12 +64,10 @@ const textHeight = (page: Page, id: string) =>
 
 /** Where the newest row sits in the viewport. */
 const rowBox = (page: Page, id: string) =>
-  page
-    .locator(`[data-message-id="${id}"]`)
-    .evaluate((el) => {
-      const { top, bottom } = el.getBoundingClientRect()
-      return { top, bottom }
-    })
+  page.locator(`[data-message-id="${id}"]`).evaluate((el) => {
+    const { top, bottom } = el.getBoundingClientRect()
+    return { top, bottom }
+  })
 
 test('overall size makes the message text proportionally larger', async ({ page }) => {
   const sendPlain = await boot(page, 'top')

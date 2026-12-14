@@ -2028,6 +2028,9 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
   const [messageDuration, setMessageDuration] = useState(15)
   const [disableMessageFade, setDisableMessageFade] = useState(false)
   const [invertMessageOrder, setInvertMessageOrder] = useState(false)
+  // Pending Twitch AutoMod holds render inline in the owner's chat surfaces.
+  // Absent = false (holds stay monitor-only), matching the DisplaySettings default.
+  const [showAutoModHolds, setShowAutoModHolds] = useState(false)
   // Which canvas edge the feed rests on — orthogonal to invertMessageOrder.
   const [feedAnchor, setFeedAnchor] = useState<FeedAnchor>(DEFAULT_FEED_ANCHOR)
   const [enable7tv, setEnable7tv] = useState(true)
@@ -2658,6 +2661,7 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
           if (typeof display.disable_message_fade === 'boolean')
             setDisableMessageFade(display.disable_message_fade)
           setInvertMessageOrder(display.invert_message_order === true)
+          setShowAutoModHolds(display.show_automod_holds === true)
           setFeedAnchor(parseFeedAnchor(display.feed_anchor))
 
           if (typeof config.enable_7tv === 'boolean') setEnable7tv(config.enable_7tv)
@@ -3227,6 +3231,7 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
           max_messages: maxMessages,
           disable_message_fade: disableMessageFade,
           invert_message_order: invertMessageOrder,
+          show_automod_holds: showAutoModHolds,
           feed_anchor: feedAnchor,
           platform_badge_position: visualSettings.platformBadgePosition ?? 'before',
           platform_badge_style: visualSettings.platformBadgeStyle ?? 'text',
@@ -4092,6 +4097,25 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
                         </label>
                         <p className="mt-1 ml-5 text-xs text-text-sub">
                           {t('overlayEditor.messages.invertOrderHint')}
+                        </p>
+                      </div>
+
+                      {/* Show Twitch AutoMod holds inline in the owner's chat
+                          surfaces. Owner-only by transport; the hint says who
+                          can ever see them, so the toggle is not mistaken for
+                          a viewer-facing setting. */}
+                      <div data-setting-anchor="showAutoModHolds">
+                        <label className="flex items-center gap-2 text-xs text-text-sub">
+                          <input
+                            type="checkbox"
+                            checked={showAutoModHolds}
+                            onChange={(e) => setShowAutoModHolds(e.target.checked)}
+                            className="accent-twitch"
+                          />
+                          {t('overlayEditor.messages.showAutoModHolds')}
+                        </label>
+                        <p className="mt-1 ml-5 text-xs text-text-sub">
+                          {t('overlayEditor.messages.showAutoModHoldsHint')}
                         </p>
                       </div>
 

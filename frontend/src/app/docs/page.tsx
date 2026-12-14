@@ -526,6 +526,12 @@ export default function DocsPage() {
                 })}
               </p>
               <p>
+                {interpolateElements(t('docs.guide.moderationAutoMod'), {
+                  automod: <strong>{t('docs.guide.moderationAutoModEmphasis')}</strong>,
+                  setting: <strong>{t('overlayEditor.messages.showAutoModHolds')}</strong>,
+                })}
+              </p>
+              <p>
                 {interpolateElements(t('docs.guide.streamInfoBody'), {
                   streamInfo: <strong>{t('docs.guide.streamInfoEmphasis')}</strong>,
                   premium: <a href="#premium">{t('docs.guide.tocPremium')}</a>,

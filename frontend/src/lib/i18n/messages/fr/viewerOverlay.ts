@@ -268,6 +268,19 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     sharedBadge: 'partagé',
   },
 
+  // Approuver/refuser un message retenu par AutoMod (chat du moniteur,
+  // activité et l'overlay OBS du propriétaire).
+  automod: {
+    approve: 'Approuver le message retenu',
+    deny: 'Refuser le message retenu',
+    approved: 'Message retenu approuvé',
+    denied: 'Message retenu refusé',
+    // Twitch ne retient plus le message : quelqu'un d'autre l'a déjà décidé,
+    // ou il a expiré entre la trame et le clic.
+    notPending: 'Déjà décidé ou expiré',
+    resolveFailed: 'Impossible de décider du message retenu',
+  },
+
   observability: {
     sources: 'Sources ({count})',
     configuredEvents: 'Événements configurés',
@@ -464,7 +477,7 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     comingSoonFor: '(bientôt disponible pour {platform})',
 
     modLogOptIn:
-      "Affichez les actions de modération Twitch et les messages retenus par AutoMod dans ce fil d'activité. Twitch exige une autorisation AutoMod de « gestion » pour simplement nous transmettre les messages retenus : All-Chat ne fait que les lire ; il n'y a pas encore de boutons pour approuver ou refuser.",
+      "Affichez les actions de modération Twitch et les messages retenus par AutoMod dans ce fil d'activité. Twitch exige une autorisation AutoMod de « gestion » pour simplement nous transmettre les messages retenus : avec elle, vous pouvez approuver ou refuser chaque message tant qu'il attend.",
     enableModLog: 'Afficher les événements de modération et AutoMod',
 
     adBreaksOptIn:

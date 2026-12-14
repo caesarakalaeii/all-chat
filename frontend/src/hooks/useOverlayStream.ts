@@ -94,9 +94,16 @@ export interface UseOverlayStreamOptions {
   /**
    * A Twitch moderation-log or AutoMod frame (`channel.moderate`,
    * `automod.message.hold`/`update`), passed through as raw metadata because the
-   * action set is open-ended — interpreting it is the consumer's job.
+   * action set is open-ended — interpreting it is the consumer's job. The
+   * frame's own `channel_id` (e.g. the Twitch broadcaster login it rode on)
+   * comes alongside, so per-channel actions such as resolving an AutoMod hold
+   * can be targeted without parsing the metadata bag.
    */
-  onModAction?: (metadata: Record<string, unknown>, source: 'replay' | 'live') => void
+  onModAction?: (
+    metadata: Record<string, unknown>,
+    source: 'replay' | 'live',
+    channelId?: string
+  ) => void
   /**
    * An alert frame (alerts/goal/list overlays, ADR-0070). Passed through
    * undeduped: alerts carry their own alert_id, and the alert queue dedups.
@@ -392,7 +399,7 @@ export function useOverlayStream(
             // the watermark advances by wall-clock.
             lastSeenTimestampRef.current = Date.now()
             persist(lastSeenTimestampRef.current)
-            optsRef.current.onModAction?.(classified.metadata, 'live')
+            optsRef.current.onModAction?.(classified.metadata, 'live', classified.channelId)
             return
 
           case 'chat': {

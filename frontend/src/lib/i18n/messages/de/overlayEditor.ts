@@ -718,6 +718,9 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     feedAnchorBottom: 'Untere Kante — Feed wächst nach oben',
     feedAnchorHint:
       'An welcher Kante des Overlays der Feed sitzt, solange er nicht voll ist. Ankere ihn unten und jede neue Nachricht schiebt die älteren nach oben.',
+    showAutoModHolds: 'Von Twitch-AutoMod zurückgehaltene Nachrichten im Chat anzeigen',
+    showAutoModHoldsHint:
+      'Zurückgehaltene Nachrichten erscheinen im Chat-Feed mit einem Button zum Freigeben und einem zum Ablehnen. Nur du siehst sie, angemeldet als Overlay-Owner; Zuschauer und anonyme OBS-Quellen sehen sie nie. Nur Twitch, und das Moderations-Log muss in der Monitor-Ansicht aktiviert sein.',
     entryAnimationLabel: 'Einblend-Animation',
     entryAnimationHint: 'Wie neue Nachrichten auf dem Overlay erscheinen',
     animationDefault: 'Fade + nach oben gleiten (Standard)',

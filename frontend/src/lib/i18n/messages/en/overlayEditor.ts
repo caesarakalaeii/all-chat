@@ -798,6 +798,9 @@ export const overlayEditor = {
     feedAnchorBottom: 'Bottom edge — feed grows upward',
     feedAnchorHint:
       'Which edge of the overlay the feed sits on when it is not full. Anchor it to the bottom and each new message pushes the older ones up.',
+    showAutoModHolds: 'Show Twitch AutoMod holds in chat',
+    showAutoModHoldsHint:
+      'Held messages appear inline in the chat feed with an approve and a deny button. Only you see them — you must be signed in as the overlay owner, and viewers and anonymous OBS sources never do. Twitch only, and it needs the moderation log enabled in the Monitor view.',
     entryAnimationLabel: 'Entry Animation',
     entryAnimationHint: 'How new messages appear on the overlay',
     animationDefault: 'Fade + slide up (default)',

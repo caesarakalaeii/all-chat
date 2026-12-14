@@ -21,9 +21,11 @@
 import clsx from 'clsx'
 import { Button } from '@/components/ui/button'
 import { ArrowDown, ArrowUp, Filter, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { ChatRow, type ChatRowModeration } from '@/components/overlay/ChatRow'
+import { AutoModHoldRow } from '@/components/overlay/AutoModHoldRow'
 import { DEFAULT_VIEW_PREFS, type MonitorViewPrefs } from '@/app/overlay/[id]/view/viewPrefs'
 import { useTranslations } from '@/lib/i18n'
 import { emphasise } from '@/lib/i18n/emphasise'
@@ -35,12 +37,22 @@ import {
   isPinnedToLiveEdge,
   matchesUserFilter,
   userFilterFor,
+  type ModEntryData,
   type UserFilter,
   type ViewItem,
 } from '@/lib/utils/overlayViewModel'
 
 /** Moderation wiring forwarded to each row, minus the per-row capability. */
 export type ChatPanelModeration = Omit<ChatRowModeration, 'capability'>
+
+/** Resolve wiring for inline AutoMod hold rows. */
+export interface ChatPanelAutoMod {
+  /** Whether the resolve buttons render at all (owner + gate + mod-log grant). */
+  canResolve: boolean
+  /** Whether this hold's request is in flight (disables its buttons). */
+  isBusy: (hold: ModEntryData) => boolean
+  onDecision: (hold: ModEntryData, decision: 'approve' | 'deny') => void
+}
 
 interface ChatPanelProps {
   items: ViewItem[]
@@ -50,6 +62,14 @@ interface ChatPanelProps {
   capabilities?: Map<string, SourceCapability>
   /** Moderation action callbacks; omit to render rows without mod controls. */
   moderation?: ChatPanelModeration
+  /**
+   * Pending AutoMod holds to render inline in the chat feed, in arrival order.
+   * The caller already filtered by the overlay's `show_automod_holds` toggle;
+   * an empty array renders none.
+   */
+  automodHolds?: ModEntryData[]
+  /** Resolve wiring for the inline holds; omit to render them without buttons. */
+  automod?: ChatPanelAutoMod
 }
 
 /**
@@ -72,7 +92,14 @@ interface ChatPanelProps {
  * conversation view for fast chats); a filter bar shows who is selected and
  * clears it. No smooth-scroll (instant, professional).
  */
-export function ChatPanel({ items, prefs, capabilities, moderation }: ChatPanelProps) {
+export function ChatPanel({
+  items,
+  prefs,
+  capabilities,
+  moderation,
+  automodHolds,
+  automod,
+}: ChatPanelProps) {
   const t = useTranslations()
   const newestFirst = (prefs ?? DEFAULT_VIEW_PREFS).newestFirst
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -110,6 +137,33 @@ export function ChatPanel({ items, prefs, capabilities, moderation }: ChatPanelP
     [paused, userFilter, live]
   )
   const newCount = paused ? countNewItems(visible, live) : 0
+
+  // Follow the live edge while pinned. Runs on every render of new rows and
+  // again whenever an image or video in the feed finishes loading (the scroll
+  // container's onLoad/onLoadedMetadata below): an attachment takes no space
+  // until it has loaded, so the pass on arrival alone left it below the fold.
+  const followLiveEdge = useCallback(() => {
+    const el = scrollRef.current
+    if (el && pinnedRef.current) el.scrollTop = newestFirst ? 0 : el.scrollHeight
+  }, [newestFirst])
+
+  const resumeLive = useCallback(() => {
+    pinnedRef.current = true
+    setPaused(null)
+    followLiveEdge()
+  }, [followLiveEdge])
+
+  // Toggle the 1:1 filter to the clicked chatter (click the name again to clear)
+  // and resume live pinned to the newest of their messages.
+  const handleUserClick = useCallback(
+    (item: ViewItem) => {
+      const next = userFilterFor(item)
+      if (!next) return
+      setUserFilter((prev) => (prev?.key === next.key ? null : next))
+      resumeLive()
+    },
+    [resumeLive]
+  )
   // Rows in render order, each carrying the key it got from the CHRONOLOGICAL
   // list: under newestFirst every arrival is a prepend, so an index-based key
   // would change for every row on every message and remount the whole buffer.
@@ -119,13 +173,58 @@ export function ChatPanel({ items, prefs, capabilities, moderation }: ChatPanelP
   // The ORDER axis is shared with the OBS overlay's
   // `display_settings.invert_message_order` — same pure helper, so the two
   // surfaces cannot drift on what "newest first" means.
+  //
+  // Inline AutoMod holds merge in by arrival time, so a hold sits between the
+  // messages that surrounded it when AutoMod held it. They are keyed by their
+  // Twitch held-message id, which is stable across the resolution fold (the
+  // row leaves the feed when the hold resolves, never re-keyed).
   const rows = useMemo(() => {
     const keys = chatRowKeys(visible)
-    return orderMessages(
-      visible.map((item, i) => ({ item, key: keys[i] })),
-      newestFirst
+    const chatRows: Array<{ at: number; key: string; node: ReactNode }> = visible.map(
+      (item, i) => ({
+        at: Date.parse(item.timestamp) || 0,
+        key: keys[i],
+        node: (
+          <ChatRow
+            item={item}
+            prefs={prefs}
+            onUserClick={handleUserClick}
+            moderation={
+              moderation
+                ? { ...moderation, capability: capabilities?.get(item.channel_id) }
+                : undefined
+            }
+          />
+        ),
+      })
     )
-  }, [visible, newestFirst])
+    const holdRows = (automodHolds ?? []).map((hold) => ({
+      at: hold.at,
+      key: `automod-${hold.heldMessageId ?? hold.targetUserId ?? ''}-${hold.at}`,
+      node: (
+        <AutoModHoldRow
+          hold={hold}
+          showTime={(prefs ?? DEFAULT_VIEW_PREFS).showTimestamps}
+          canResolve={automod?.canResolve ?? false}
+          busy={automod?.isBusy(hold)}
+          onDecision={(decision) => automod?.onDecision(hold, decision)}
+        />
+      ),
+    }))
+    // Stable sort by arrival time keeps the chat rows' own chronology (they
+    // are already in order; the sort only interleaves the holds).
+    const merged = [...chatRows, ...holdRows].sort((a, b) => a.at - b.at)
+    return orderMessages(merged, newestFirst)
+  }, [
+    visible,
+    newestFirst,
+    automodHolds,
+    automod,
+    prefs,
+    moderation,
+    capabilities,
+    handleUserClick,
+  ])
 
   const handleScroll = () => {
     const el = scrollRef.current
@@ -151,33 +250,9 @@ export function ChatPanel({ items, prefs, capabilities, moderation }: ChatPanelP
     pinnedRef.current = true
   }, [newestFirst])
 
-  // Follow the live edge while pinned. Runs on every render of new rows and
-  // again whenever an image or video in the feed finishes loading (the scroll
-  // container's onLoad/onLoadedMetadata): an attachment takes no space until it
-  // has loaded, so the pass on arrival alone left it below the fold.
-  const followLiveEdge = useCallback(() => {
-    const el = scrollRef.current
-    if (el && pinnedRef.current) el.scrollTop = newestFirst ? 0 : el.scrollHeight
-  }, [newestFirst])
-
   useEffect(() => {
     followLiveEdge()
   }, [visible, followLiveEdge])
-
-  const resumeLive = () => {
-    pinnedRef.current = true
-    setPaused(null)
-    followLiveEdge()
-  }
-
-  // Toggle the 1:1 filter to the clicked chatter (click the name again to clear)
-  // and resume live pinned to the newest of their messages.
-  const handleUserClick = (item: ViewItem) => {
-    const next = userFilterFor(item)
-    if (!next) return
-    setUserFilter((prev) => (prev?.key === next.key ? null : next))
-    resumeLive()
-  }
 
   const clearFilter = () => {
     setUserFilter(null)
@@ -229,26 +304,14 @@ export function ChatPanel({ items, prefs, capabilities, moderation }: ChatPanelP
         onLoadedMetadata={followLiveEdge}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        {visible.length === 0 ? (
+        {visible.length === 0 && (automodHolds ?? []).length === 0 ? (
           <p className="px-3 py-6 text-center text-sm text-text-dim">
             {userFilter
               ? t('viewerOverlay.chatPanel.filteredEmpty', { user: userFilter.label })
               : t('viewerOverlay.chatPanel.empty')}
           </p>
         ) : (
-          rows.map(({ item, key }) => (
-            <ChatRow
-              key={key}
-              item={item}
-              prefs={prefs}
-              onUserClick={handleUserClick}
-              moderation={
-                moderation
-                  ? { ...moderation, capability: capabilities?.get(item.channel_id) }
-                  : undefined
-              }
-            />
-          ))
+          rows.map(({ key, node }) => <Fragment key={key}>{node}</Fragment>)
         )}
       </div>
       {paused && (

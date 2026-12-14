@@ -716,6 +716,9 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     feedAnchorBottom: 'Bord inférieur — le flux grandit vers le haut',
     feedAnchorHint:
       "Le bord de l'overlay sur lequel le flux se place quand il n'est pas plein. Ancrez-le en bas et chaque nouveau message pousse les plus anciens vers le haut.",
+    showAutoModHolds: 'Afficher les messages retenus par AutoMod dans le chat',
+    showAutoModHoldsHint:
+      "Les messages retenus apparaissent dans le flux de chat avec un bouton pour approuver et un pour refuser. Vous seul les voyez — connecté en tant que propriétaire de l'overlay ; les spectateurs et les sources OBS anonymes ne les voient jamais. Twitch uniquement, et le journal de modération doit être activé dans la vue Moniteur.",
     entryAnimationLabel: "Animation d'entrée",
     entryAnimationHint: "Comment les nouveaux messages apparaissent sur l'overlay",
     animationDefault: 'Fondu + glissement vers le haut (par défaut)',

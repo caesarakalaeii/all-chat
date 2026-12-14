@@ -63,7 +63,7 @@ export const onboarding: LocaleNamespace<'onboarding'> = {
       'Lies den Chat laut vor. Browser-Stimmen sind kostenlos; ElevenLabs-Stimmen sind Premium.',
     moderationTitle: 'Moderiere aus deinem Overlay',
     moderationBody:
-      'Löschen, Timeout, Bann und Entbannen über die Monitor-Ansicht-Schaltfläche oben im Editor. Voller Funktionsumfang auf Twitch, Kick und Discord; Timeout und Ban auf YouTube. (Premium)',
+      'Löschen, Timeout, Bann und Entbannen über die Monitor-Ansicht-Schaltfläche oben im Editor. Voller Funktionsumfang auf Twitch, Kick und Discord; Timeout und Ban auf YouTube; von Twitch-AutoMod zurückgehaltene Nachrichten mit einem Klick freigeben oder ablehnen. (Premium)',
     moderatorsTitle: 'Lass deine Mods helfen',
     moderatorsBody:
       'Gib die Monitor-Ansicht unter Moderatoren an deine bestehenden Moderatoren weiter. Sie handeln mit ihren eigenen Plattform-Konten und brauchen selbst nie Premium. (Premium)',

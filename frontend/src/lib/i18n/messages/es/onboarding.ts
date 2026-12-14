@@ -64,7 +64,7 @@ export const onboarding: LocaleNamespace<'onboarding'> = {
       'Lee el chat en voz alta. Las voces del navegador son gratis; las voces de ElevenLabs son Premium.',
     moderationTitle: 'Modera desde tu overlay',
     moderationBody:
-      'Elimina mensajes, expulsa temporalmente, banea y desbanea desde el botón Vista de monitor, en la parte superior del editor. Controles completos en Twitch, Kick y Discord; expulsión temporal y baneo en YouTube. (Premium)',
+      'Elimina mensajes, expulsa temporalmente, banea y desbanea desde el botón Vista de monitor, en la parte superior del editor. Controles completos en Twitch, Kick y Discord; expulsión temporal y baneo en YouTube; aprobación o rechazo con un clic de los mensajes retenidos por AutoMod de Twitch. (Premium)',
     moderatorsTitle: 'Deja que tus mods te ayuden',
     moderatorsBody:
       'Da acceso a la Vista de monitor a tus moderadores actuales en Moderadores. Actúan con sus propias cuentas de plataforma y nunca necesitan Premium. (Premium)',
