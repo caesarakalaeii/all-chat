@@ -412,7 +412,8 @@ export const docs = {
     premiumIntro:
       'All-Chat is free and open source. A Premium subscription — via Patreon, connected in {settings} — unlocks:',
     premiumSettingsEmphasis: 'Settings → Premium',
-    premiumModeration: '{label} — delete, timeout and ban from the chat monitor.',
+    premiumModeration:
+      '{label} — delete, timeout and ban from the chat monitor, and approve or deny Twitch AutoMod holds.',
     premiumModerationEmphasis: 'Moderate from your overlay',
     premiumTts: '{label} — premium TTS voices (basic browser TTS is free).',
     premiumTtsEmphasis: 'ElevenLabs text-to-speech',

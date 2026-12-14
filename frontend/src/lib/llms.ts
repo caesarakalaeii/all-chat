@@ -103,7 +103,7 @@ ${POSTS.map(({ meta }) => `- [${meta.title}](${SITE_URL}/blog/${meta.slug}): ${m
 - [Get your overlay live](${SITE_URL}/docs#getting-started): sign in, create an overlay, add it to OBS
 - [TikTok: how it works and its limits](${SITE_URL}/docs#tiktok)
 - [Chat monitor](${SITE_URL}/docs#monitor): sending messages, display settings, YouTube re-discovery
-- [Moderation](${SITE_URL}/docs#moderation): delete, timeout, ban and unban per platform
+- [Moderation](${SITE_URL}/docs#moderation): delete, timeout, ban and unban per platform, and approve or deny Twitch AutoMod holds
 - [Polls, predictions and points](${SITE_URL}/docs#engagement)
 - [Events and credit roll](${SITE_URL}/docs#events-credits)
 - [Share an overlay](${SITE_URL}/docs#sharing)

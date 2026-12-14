@@ -388,7 +388,8 @@ export const docs: LocaleNamespace<'docs'> = {
     premiumIntro:
       'All-Chat ist frei und Open Source. Ein Premium-Abo — via Patreon, verbunden unter {settings} — schaltet frei:',
     premiumSettingsEmphasis: 'Einstellungen → Premium',
-    premiumModeration: '{label} — im Chat-Monitor löschen, Timeout erteilen und bannen.',
+    premiumModeration:
+      '{label} — im Chat-Monitor löschen, Timeout erteilen und bannen, und von Twitch-AutoMod zurückgehaltene Nachrichten freigeben oder ablehnen.',
     premiumModerationEmphasis: 'Von deinem Overlay aus moderieren',
     premiumTts: '{label} — Premium-TTS-Stimmen (grundlegende Browser-TTS ist gratis).',
     premiumTtsEmphasis: 'ElevenLabs-Text-zu-Sprache',

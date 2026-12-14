@@ -396,7 +396,7 @@ export const docs: LocaleNamespace<'docs'> = {
       'All-Chat est gratuit et open source. Un abonnement Premium, via Patreon, connecté dans {settings}, débloque :',
     premiumSettingsEmphasis: 'Paramètres → Premium',
     premiumModeration:
-      '{label} : supprimez, excluez temporairement et bannissez depuis le moniteur de chat.',
+      '{label} : supprimez, excluez temporairement et bannissez depuis le moniteur de chat, et approuvez ou refusez les messages retenus par AutoMod sur Twitch.',
     premiumModerationEmphasis: 'Modérez depuis votre overlay',
     premiumTts:
       '{label} : des voix TTS premium (la synthèse vocale de base du navigateur est gratuite).',
