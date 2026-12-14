@@ -120,6 +120,55 @@ func TestUnbanUser(t *testing.T) {
 	assert.Equal(t, "999", got.query["user_id"])
 }
 
+func TestResolveAutoModMessage_SendsFlatBody(t *testing.T) {
+	var got capturedRequest
+	c, done := newTestClient(t, http.StatusNoContent, &got)
+	defer done()
+
+	err := c.ResolveAutoModMessage(context.Background(), "tok", "9001", "held-1", "ALLOW")
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodPost, got.method)
+	assert.Equal(t, "/moderation/automod/message", got.path)
+	assert.Equal(t, "Bearer tok", got.auth)
+	assert.Equal(t, "9001", got.body["user_id"], "the moderator resolving the hold")
+	assert.Equal(t, "held-1", got.body["msg_id"])
+	assert.Equal(t, "ALLOW", got.body["action"])
+	_, hasBroadcaster := got.body["broadcaster_id"]
+	assert.False(t, hasBroadcaster, "the held message id pins the channel; there is no broadcaster_id")
+}
+
+// 400 and 404 are the same fact on this endpoint — Twitch no longer has the message
+// queued — so both map to the one sentinel the handler turns into 409 automod_not_pending.
+func TestResolveAutoModMessage_NotPending(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound} {
+		var got capturedRequest
+		c, done := newTestClient(t, status, &got)
+		err := c.ResolveAutoModMessage(context.Background(), "tok", "9001", "held-1", "ALLOW")
+		assert.ErrorIs(t, err, ErrAutoModNotPending, "status %d", status)
+		done()
+	}
+}
+
+// 401/403/429 keep their usual sentinels: a re-consent or a rate limit on this
+// endpoint means the same thing it means everywhere else.
+func TestResolveAutoModMessage_StatusMappingUnchanged(t *testing.T) {
+	cases := []struct {
+		status int
+		want   error
+	}{
+		{http.StatusUnauthorized, ErrUnauthorized},
+		{http.StatusForbidden, ErrForbidden},
+		{http.StatusTooManyRequests, ErrRateLimited},
+	}
+	for _, tc := range cases {
+		var got capturedRequest
+		c, done := newTestClient(t, tc.status, &got)
+		err := c.ResolveAutoModMessage(context.Background(), "tok", "9001", "held-1", "ALLOW")
+		assert.ErrorIs(t, err, tc.want, "status %d", tc.status)
+		done()
+	}
+}
+
 func TestStatusMapping(t *testing.T) {
 	cases := []struct {
 		status int

@@ -146,11 +146,12 @@ var twitchModerationScopesByAction = map[string][]string{
 		"moderator:read:warnings",
 		"moderator:read:moderators",
 		"moderator:read:vips",
-		// This iteration only READS AutoMod events: there is no Approve/Deny button and no
-		// POST /helix/moderation/automod/message call anywhere in this codebase. But Twitch
-		// requires moderator:manage:automod to create an automod.message.hold subscription
-		// and there is no read-only alternative. That is Twitch's scope design, not ours —
-		// dropping this scope silently leaves the AutoMod panel with no events to show.
+		// Twitch requires moderator:manage:automod both to create an
+		// automod.message.hold subscription and to resolve a held message
+		// (POST /helix/moderation/automod/message, moderation-service's automod
+		// action — owner-only, never delegated). The two consumers share this
+		// one consent, so the resolve path rides the mod-log opt-in with no
+		// second consent round.
 		"moderator:manage:automod",
 	},
 }

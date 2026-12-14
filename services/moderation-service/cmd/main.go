@@ -333,6 +333,10 @@ func main() {
 		actions.POST("/overlays/:id/timeout", modHandler.HandleTimeout)
 		actions.POST("/overlays/:id/ban", modHandler.HandleBan)
 		actions.POST("/overlays/:id/unban", modHandler.HandleUnban)
+		// AutoMod resolve: Twitch-only, owner-only (refused in the handler for a
+		// delegated moderator), scope moderator:manage:automod — one of the nine
+		// the mod-log opt-in already grants, so no new consent round.
+		actions.POST("/overlays/:id/automod", modHandler.HandleAutoMod)
 	}
 
 	// Delegation grant lifecycle (ADR-0048). Owner-only, enforced in the handler against the same

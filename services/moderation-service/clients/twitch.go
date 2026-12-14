@@ -46,6 +46,10 @@ var (
 	// problem. Surfaced as its own sentinel so the caller reports a 429 rather than
 	// sending the streamer round a re-consent that cannot help.
 	ErrRateLimited = errors.New("twitch: rate limited")
+	// ErrAutoModNotPending indicates Twitch answered 400/404 on an AutoMod resolve: the
+	// held message was already resolved or has expired, so there is nothing to approve
+	// or deny. Surfaced so the handler can answer 409 rather than 502.
+	ErrAutoModNotPending = errors.New("twitch: held message is not pending")
 )
 
 const defaultHelixBaseURL = "https://api.twitch.tv/helix"
@@ -104,6 +108,30 @@ func (t *TwitchClient) UnbanUser(ctx context.Context, token, broadcasterID, mode
 		"user_id":        {targetUserID},
 	}
 	return t.do(ctx, http.MethodDelete, "/moderation/bans?"+q.Encode(), token, nil)
+}
+
+// ResolveAutoModMessage approves or denies a message AutoMod is holding.
+// POST /helix/moderation/automod/message — scope moderator:manage:automod. Twitch
+// answers 204; 400/404 means the message was already resolved or has expired.
+// The body is flat and carries no broadcaster_id: the held message id pins the
+// channel, and user_id is the moderator (= token owner) resolving it.
+func (t *TwitchClient) ResolveAutoModMessage(ctx context.Context, token, moderatorID, msgID, action string) error {
+	body, err := json.Marshal(map[string]any{"user_id": moderatorID, "msg_id": msgID, "action": action})
+	if err != nil {
+		return fmt.Errorf("twitch: marshal automod body: %w", err)
+	}
+	err = t.do(ctx, http.MethodPost, "/moderation/automod/message", token, body)
+	if err == nil {
+		return nil
+	}
+	// The generic do() maps 400/404 to a descriptive error; those two statuses are the
+	// one thing this endpoint gives a better name. The 401/403/429 sentinels pass
+	// through untouched.
+	var se *statusError
+	if errors.As(err, &se) && (se.code == http.StatusBadRequest || se.code == http.StatusNotFound) {
+		return ErrAutoModNotPending
+	}
+	return err
 }
 
 // UpdateChannel edits the channel's stream info (title, game/category, language).
@@ -213,6 +241,18 @@ func (t *TwitchClient) doJSON(ctx context.Context, method, path, token string, b
 		return nil, ErrRateLimited
 	default:
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("twitch: helix returned %s: %s", strconv.Itoa(resp.StatusCode), string(snippet))
+		return nil, &statusError{code: resp.StatusCode, msg: string(snippet)}
 	}
+}
+
+// statusError is a non-sentinel Helix failure: the status Twitch answered with, plus a
+// body snippet. The AutoMod resolve is the first caller that needs to branch on the
+// status itself (400/404 both mean "not pending"), so the descriptive error carries it.
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string {
+	return "twitch: helix returned " + strconv.Itoa(e.code) + ": " + e.msg
 }

@@ -2,7 +2,7 @@
 
 **Date**: 2026-08-23
 **Status**: Accepted
-**Revised**: 2026-11-18
+**Revised**: 2026-12-14
 **Deciders**: caesarakalaeii
 
 ## Context
@@ -33,14 +33,20 @@ must never be asked for these scopes (ADR-0048).
   no message in it; an earlier design nearly shipped on that mistake.
 - **The scope**: `twitchModerationScopesByAction["modlog"]`
   (`services/auth-service/oauth/twitch.go`) holds eight `moderator:read:*`
-  scopes plus `moderator:manage:automod`. That ninth is a write scope the code
-  never exercises and there is deliberately no Approve/Deny UI — but Twitch
-  requires it to create an `automod.message.hold` subscription at all and
-  offers no read-only alternative. It is requested now, in one consent round
-  (a second round is another banner and a population who never sees it), with
-  copy explaining the "manage" name on a read-only feature. Consent URL:
-  `moderationApi.getTwitchModLogConsentUrl`, reached via
+  scopes plus `moderator:manage:automod`. Twitch requires that ninth both to
+  create an `automod.message.hold` subscription (there is no read-only
+  alternative) and to resolve a held message
+  (`POST /helix/moderation/automod/message`). It is requested in one consent
+  round — a second round is another banner and a population who never sees
+  it. Consent URL: `moderationApi.getTwitchModLogConsentUrl`, reached via
   `/api/v1/auth/twitch/moderation/{overlay_id}`.
+- **AutoMod resolve (added 2026-12-14)**: the held-message row carries
+  approve/deny buttons, backed by `POST /api/v1/moderation/overlays/:id/automod`
+  (moderation-service, `ActionAutomod`), owner-only and Twitch-only: the scope
+  sits on the broadcaster credential and is never delegated. Twitch's 400/404
+  ("already resolved or expired") maps to 409 `automod_not_pending`, and the
+  `automod.message.update` webhook folds the resolution into the row either
+  way, so the UI is correct whichever side lands first.
 - **One event type**: everything publishes to `chat:raw` as
   `EventType: "mod_action"`, the action in `EventData["action"]` — Twitch's
   own string passed through verbatim (unknown actions must render as a row,
@@ -71,9 +77,10 @@ must never be asked for these scopes (ADR-0048).
 - The monitor answers "who did this"; AutoMod holds are visible with text,
   category and severity, folding into one row on resolution
   (`mergeAutoModResolution`).
-- The consent requests nine scopes including an unused write scope — Twitch's
-  design, but streamers see it as ours and a declined consent is the expected
-  failure mode; mitigated only by copy.
+- The consent requests nine scopes whose write half now backs the resolve
+  buttons — requested before the buttons existed because Twitch gates the hold
+  subscription on the same scope (see above), so the consent round never
+  repeated.
 - The feed is invisible until the next channel (re)sync (subscriptions are
   created by the listener's per-channel `subscribe` action, ADR-0030's known
   limitation), and a missing grant is silent by design (`isScopeError` logs at

@@ -19,8 +19,8 @@ All require a user JWT (forwarded by the gateway; re-validated here). Mounted un
 | `GET`  | `/overlays/:id/capabilities` | — → `{ role, is_owner, enabled, can_moderate, delegated_actions?, mod_log_granted, ad_breaks_granted, sources: [{platform, channel_id, channel_name, moderatable, reason?, actions[]}] }` |
 | `POST` | `/overlays/:id/delete`  | `{ platform, channel_id, native_message_id, target_uuid }` |
 | `POST` | `/overlays/:id/timeout` | `{ platform, channel_id, target_user_id, target_username, duration_seconds, reason? }` |
-| `POST` | `/overlays/:id/ban`     | `{ platform, channel_id, target_user_id, target_username, reason? }` |
 | `POST` | `/overlays/:id/unban`   | `{ platform, channel_id, target_user_id }` |
+| `POST` | `/overlays/:id/automod` | `{ platform, channel_id, held_message_id, decision: "approve"\|"deny" }` — Twitch only, owner only. Approve/deny a message Twitch AutoMod is holding (Helix `POST /moderation/automod/message`, scope `moderator:manage:automod` — one of the nine the mod-log opt-in already grants, so no new consent). 409 `automod_not_pending` when Twitch no longer has the message queued (resolved elsewhere or expired); 422 `delegation_unsupported` for a delegated moderator (the scope is never delegated) |
 | `GET`   | `/overlays/:id/channel-info` | — → current `{ platform, channel_id, title, category_id?, category_name?, language?, description?, outcome }` |
 | `PATCH` | `/overlays/:id/channel-info` | `{ title?, category_id?, language?, description? }` (all optional pointers; empty update is 422; fields the platform cannot set are rejected 422 `unsupported_field`, never silently dropped) |
 | `GET`   | `/overlays/:id/channel-info/categories` | — → `{ platform, query, categories: [{id, name, box_art_url}] }` (Twitch and Kick only) |
@@ -155,7 +155,7 @@ Admin **impersonation** is allowed but always attributed: the action runs as the
 
 | Platform | Actions | Status |
 |---|---|---|
-| Twitch | delete, timeout, ban, unban | **live** — real Helix calls via the broadcaster's own token (scope-gated) |
+| Twitch | delete, timeout, ban, unban, automod (owner-only) | **live** — real Helix calls via the broadcaster's own token (scope-gated). `automod` resolves a held AutoMod message via `POST /moderation/automod/message` (`moderator:manage:automod`, granted by the mod-log opt-in); owner-only, and a 409 `automod_not_pending` means Twitch no longer holds the message |
 | Kick | delete, timeout, ban, unban | **live** — real Kick API via the broadcaster's own token. Two independent scopes: `moderation:ban` (timeout/ban/unban) and `moderation:chat_message:manage` (delete). A streamer who consented before delete existed holds only the first, so their capability legitimately reports no delete until they re-consent |
 | Discord | delete, timeout, ban, unban | **live** — bot REST (delete `messages`, member `communication_disabled_until`/`bans`); each action gated by the bot's effective guild permission |
 | YouTube | timeout, ban | **live** — `liveChatBans.insert` via the acting human's own token (`force-ssl` scope-gated); a timeout is a *temporary* ban on the same endpoint, so one scope covers both. liveChatId from the listener's Redis cache; quota-accounted (ADR-0006). **Delete and unban are absent for want of a usable id, not a scope**: delete keys on a Data API message id while production ingests InnerTube renderer ids, and unban keys on the ban resource id `insert` returns, which nothing persists and no list endpoint can recover |
