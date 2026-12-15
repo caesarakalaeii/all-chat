@@ -332,6 +332,38 @@ func TestHandleAddSource_TikTok_LowercasesHandle(t *testing.T) {
 	}
 }
 
+// A pasted "@handle" is the handle; the listener refuses the "@" form outright.
+func TestHandleAddSource_TikTok_StripsAt(t *testing.T) {
+	var captured *models.ChatSource
+	h := discordTestHandler(nil, nil, &captured)
+
+	w := postDiscordSource(h, map[string]interface{}{
+		"platform":   "tiktok",
+		"channel_id": "@SoyabonTV",
+	})
+
+	assert.Equal(t, http.StatusCreated, w.Code)
+	if assert.NotNil(t, captured) {
+		assert.Equal(t, "soyabontv", captured.ChannelID)
+	}
+}
+
+// A display name ("Name Name | Tag") is not a handle: stored, the listener refused it on every
+// demand update and the source never connected. It must be refused at add time instead.
+func TestHandleAddSource_TikTok_RejectsDisplayName(t *testing.T) {
+	var captured *models.ChatSource
+	h := discordTestHandler(nil, nil, &captured)
+
+	w := postDiscordSource(h, map[string]interface{}{
+		"platform":   "tiktok",
+		"channel_id": "Some Name | Tag",
+	})
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "invalid TikTok username")
+	assert.Nil(t, captured)
+}
+
 // The internal auto-add endpoint exists for the OAuth callback (twitch/youtube/kick) and has
 // no legitimate Discord caller. It writes no registry key, but a row alone is enough to make
 // a channel moderatable, so it must refuse Discord outright.

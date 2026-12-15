@@ -95,6 +95,12 @@ var validPlatforms = map[string]bool{
 // the add-source handler (Altstream treats usernames case-insensitively).
 var altstreamUsername = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
 
+// tiktokHandle is a stored TikTok channel: the @handle without the @, lowercased by the
+// add-source handlers. Same shape the tiktok-listener validates before it dials
+// (validateTikTokUsername); a display name such as "Name Name | Tag" passed this model
+// before and was then refused by the listener on every demand update, forever.
+var tiktokHandle = regexp.MustCompile(`^[a-z0-9_.]{2,24}$`)
+
 // Validate validates the chat source fields
 func (c *ChatSource) Validate() error {
 	if c.OverlayID == "" {
@@ -119,6 +125,10 @@ func (c *ChatSource) Validate() error {
 
 	if c.Platform == "altstream" && !altstreamUsername.MatchString(c.ChannelID) {
 		return errors.New("invalid Altstream username: use the name from the channel URL, altstream.online/<username>")
+	}
+
+	if c.Platform == "tiktok" && !tiktokHandle.MatchString(c.ChannelID) {
+		return errors.New("invalid TikTok username: use the @handle from the profile URL, tiktok.com/@<handle>, not the display name")
 	}
 
 	return nil

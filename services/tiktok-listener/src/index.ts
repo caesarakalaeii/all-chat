@@ -516,6 +516,11 @@ export class TikTokListenerService {
   // Connection state tracking to prevent concurrent connections
   private connectingStreams: Set<string> = new Set();
 
+  // Handles already reported invalid. The demand snapshot re-offers a stored display
+  // name every update (~10s), so an unconditional warn repeated forever (705 lines from
+  // one pod in 6h on 2026-12-15); one warn per handle per process is enough.
+  private reportedInvalidUsernames: Set<string> = new Set();
+
   // Latest demanded usernames from the most recent DemandUpdate (the authoritative
   // snapshot). connectToStream() re-checks this after its async live-status pre-check
   // so a stream that loses demand mid-connection bails out instead of becoming an
@@ -1261,11 +1266,14 @@ export class TikTokListenerService {
     // Reject malformed usernames before any connection attempt (audit L24).
     const usernameCheck = validateTikTokUsername(username);
     if (!usernameCheck.valid) {
-      logger.warn('Rejecting connection to invalid TikTok username', {
-        username,
-        overlay_id: overlayId,
-        reason: usernameCheck.reason,
-      });
+      if (!this.reportedInvalidUsernames.has(username)) {
+        this.reportedInvalidUsernames.add(username);
+        logger.warn('Rejecting connection to invalid TikTok username', {
+          username,
+          overlay_id: overlayId,
+          reason: usernameCheck.reason,
+        });
+      }
       return;
     }
 

@@ -158,11 +158,37 @@ func TestChatSource_Validate(t *testing.T) {
 				ID:          uuid.New().String(),
 				OverlayID:   uuid.New().String(),
 				Platform:    "tiktok",
-				ChannelID:   "@user123",
+				ChannelID:   "user.name_123",
 				ChannelName: "User 123",
 				IsActive:    true,
 			},
 			wantErr: false,
+		},
+		{
+			// The listener refuses anything outside ^[a-zA-Z0-9_.]{2,24}$ on every demand
+			// update, so a display name stored here is a source that never connects.
+			name: "tiktok display name instead of handle",
+			source: &ChatSource{
+				ID:          uuid.New().String(),
+				OverlayID:   uuid.New().String(),
+				Platform:    "tiktok",
+				ChannelID:   "some name | tag",
+				ChannelName: "some name | tag",
+				IsActive:    true,
+			},
+			wantErr: true,
+		},
+		{
+			name: "tiktok handle with the @ left on",
+			source: &ChatSource{
+				ID:          uuid.New().String(),
+				OverlayID:   uuid.New().String(),
+				Platform:    "tiktok",
+				ChannelID:   "@user123",
+				ChannelName: "User 123",
+				IsActive:    true,
+			},
+			wantErr: true,
 		},
 		{
 			name: "valid shared_overlay source",
