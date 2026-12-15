@@ -31,9 +31,9 @@
  *   navigation, no im/fetch tap;
  * - candidates are filtered (never canary rooms, never currently listed,
  *   never failed recently), liveness-checked, then capture-verified: the
- *   capture IS the classic-ness test — only a room whose live page emits
- *   the harvestable im/fetch passes, and a passing capture leaves the room
- *   warm, which is the point;
+ *   capture IS the classic-ness test — only a room whose live page opens
+ *   the harvestable webcast socket passes, and a passing capture leaves the
+ *   room warm, which is the point;
  * - budget discipline is encoded, not a habit: at most MAX_ACQUISITIONS
  *   capture attempts per cycle, and any discovery or capture 403 benches
  *   the whole curator for BENCH_ON_403_MS (the manual rule this replaces:

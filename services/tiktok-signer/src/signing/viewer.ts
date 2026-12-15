@@ -68,6 +68,17 @@ const PREWARM_PER_LANE = 2;
 const PREWARM_URL = 'https://www.tiktok.com/';
 
 /**
+ * How long a capture waits for an /im/fetch/ after the page opened its
+ * webcast socket before settling on the socket alone. Since 2026-12-15
+ * TikTok's live page no longer issues /webcast/im/fetch/: it enters the room
+ * and opens the push socket directly, so waiting for the fetch timed out
+ * every capture. The socket URL plus the page's cookie jar is the session
+ * the lease serves; a page that still fetches wins within the grace and
+ * keeps its protobuf.
+ */
+const SOCKET_ONLY_GRACE_MS = 3_000;
+
+/**
  * Rejection marker for a race attempt that lost to another racer (or was
  * cancelled by the race owner after a winner settled): not a lane failure.
  * captureRoom's rejection handler checks the marker and skips
@@ -158,9 +169,13 @@ export interface ViewerPoolOptions {
 }
 
 export interface RoomCapture {
-  /** The room TikTok actually served (from the fetch URL). */
+  /** The room TikTok actually served (from the fetch or socket URL). */
   roomId: string;
-  /** /im/fetch/ protobuf body, base64. Caller decodes with connector schemas. */
+  /**
+   * /im/fetch/ protobuf body, base64. Caller decodes with connector schemas.
+   * Empty when the page opened its webcast socket without an im/fetch
+   * (TikTok's live page since 2026-12-15); the socket is the capture then.
+   */
   protoBase64: string;
   /** Set-Cookie content of the fetch + the page session's cookies. */
   cookieHeader: string;
@@ -1012,6 +1027,8 @@ export class ViewerPool {
     let cancelled = false;
     let fail: ReturnType<typeof setTimeout> | undefined;
     let heartbeat: ReturnType<typeof setTimeout> | undefined;
+    /** Armed when the webcast socket opens; settles without an im/fetch. */
+    let socketSettle: ReturnType<typeof setTimeout> | undefined;
     let page: Page | null = null;
     /** CDP tap for the webcast push WS URL; closed on every settle path. */
     let cdp: CDPSession | null = null;
@@ -1040,6 +1057,7 @@ export class ViewerPool {
       cancelled = true;
       clearTimeout(fail);
       clearTimeout(heartbeat);
+      clearTimeout(socketSettle);
       if (page && onResponse) page.off('response', onResponse);
       if (page) void page.close().catch(() => undefined);
       closeCdpOnce();
@@ -1096,6 +1114,7 @@ export class ViewerPool {
           cancelled = true;
           clearTimeout(fail);
           clearTimeout(heartbeat);
+          clearTimeout(socketSettle);
           capturePage.off('response', onResponse!);
           closeCdpOnce();
           // Drop the tab only when this page is the room's registered one:
@@ -1112,25 +1131,16 @@ export class ViewerPool {
           reject(new Error(`${message} (proxy ${lane.host || 'direct'})`));
         };
         fail = setTimeout(() => {
-          void giveUp(`im/fetch 200 not captured within ${timeoutMs}ms`);
+          void giveUp(`no im/fetch 200 or webcast socket within ${timeoutMs}ms`);
         }, timeoutMs);
 
-        onResponse = async (response: {
-          url(): string;
-          status(): number;
-          buffer(): Promise<Buffer>;
-        }) => {
+        /**
+         * Register the room's tab and resolve. `fetched` is the im/fetch
+         * exchange when the page made one; null settles on the webcast
+         * socket alone (wsUrl set by the CDP tap).
+         */
+        const settle = async (fetched: { url: string; buf: Buffer } | null) => {
           if (cancelled) return;
-          const url = response.url();
-          if (!url.includes('/webcast/im/fetch/')) return;
-          if (response.status() !== 200) return;
-          let buf: Buffer;
-          try {
-            buf = await response.buffer();
-          } catch {
-            return;
-          }
-          if (buf.length < 1000) return; // keepalive/empty shapes are not a capture
           const loseRace = async () => {
             // A racer that reached a capture but is not the race's winner:
             // close our own page, keep the winner's registration intact.
@@ -1139,6 +1149,7 @@ export class ViewerPool {
             cancelled = true;
             clearTimeout(fail);
             clearTimeout(heartbeat);
+            clearTimeout(socketSettle);
             capturePage.off('response', onResponse!);
             closeCdpOnce();
             await capturePage.close().catch(() => undefined);
@@ -1156,12 +1167,14 @@ export class ViewerPool {
           cancelled = true;
           clearTimeout(fail);
           clearTimeout(heartbeat);
+          clearTimeout(socketSettle);
           capturePage.off('response', onResponse!);
           closeCdpOnce();
 
           try {
             const cookies = await cookieHeader(capturePage);
-            const roomId = new URL(url).searchParams.get('room_id') ?? username;
+            const servedUrl = fetched?.url ?? wsUrl;
+            const roomId = new URL(servedUrl).searchParams.get('room_id') ?? username;
             const previous = this.tabs.get(username);
             // Keep-on-empty: a re-capture of the SAME warm page whose SPA
             // nav did not open a fresh webcast socket keeps the previously
@@ -1187,7 +1200,7 @@ export class ViewerPool {
             releaseSlotOnce();
             resolve({
               roomId,
-              protoBase64: buf.toString('base64'),
+              protoBase64: fetched ? fetched.buf.toString('base64') : '',
               cookieHeader: cookies,
               userAgent: VIEWER_UA,
               proxyHost: lane.host,
@@ -1200,6 +1213,25 @@ export class ViewerPool {
           }
         };
 
+        onResponse = async (response: {
+          url(): string;
+          status(): number;
+          buffer(): Promise<Buffer>;
+        }) => {
+          if (cancelled) return;
+          const url = response.url();
+          if (!url.includes('/webcast/im/fetch/')) return;
+          if (response.status() !== 200) return;
+          let buf: Buffer;
+          try {
+            buf = await response.buffer();
+          } catch {
+            return;
+          }
+          if (buf.length < 1000) return; // keepalive/empty shapes are not a capture
+          await settle({ url, buf });
+        };
+
         // CDP tap for the webcast push WS URL, attached BEFORE navigation so
         // the socket's creation event cannot be missed (relay.ts solves the
         // same too-late problem with a page reload; here we are pre-nav).
@@ -1208,7 +1240,11 @@ export class ViewerPool {
         try {
           cdp = await capturePage.createCDPSession();
           cdp.on('Network.webSocketCreated', (params: { url: string }) => {
-            if (params.url.includes('webcast')) wsUrl = params.url;
+            if (!params.url.includes('webcast')) return;
+            wsUrl = params.url;
+            socketSettle ??= setTimeout(() => {
+              void settle(null);
+            }, SOCKET_ONLY_GRACE_MS);
           });
           await cdp.send('Network.enable');
         } catch {
