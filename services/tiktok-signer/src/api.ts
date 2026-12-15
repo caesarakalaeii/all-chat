@@ -44,22 +44,31 @@ import { VIEWER_IDENTITY, VIEWER_UA, browserVersionFromUserAgent } from './signi
 import { RelayHub, type RelayLogger, type RelayMessage } from './signing/relay.js';
 import { SessionAssignments } from './signing/session-assignments.js';
 
+/** How long a warm room's liveness answer is reused by the lease path. */
+const LIVENESS_CACHE_MS = 60_000;
+
+/** TikTok's api-live statusCode for a handle that no longer exists. */
+const USER_NOT_FOUND = 19881007;
+
 /**
  * Is the streamer live right now, per TikTok's own user route (user.status
  * === 2, the mapping the listener's is-live composites use)? A plain GET
  * with the viewer UA + Referer — no capture, no browser, one cheap request.
  *
- * The lease endpoint's cold-capture path consults this BEFORE spending a
- * capture on a warm room: an offline warm room can never produce an
- * im/fetch, and paying its ~90s capture timeout per cold lease fetch was
- * the 2026-09-20 WarmCaptureFailing alert's cost (breaker churn on a room
- * that was simply not streaming). On a fetch error the answer is TRUE —
- * a liveness-route outage must not make warm rooms uncapturable.
+ * Three answers: true (live), false (a definitive offline answer: a
+ * parsable status other than 2, or TikTok's user_not_found for a renamed or
+ * deleted account), undefined (unknown: non-200 such as a 403 on our egress,
+ * timeout, unparsable body). Callers decide what unknown means: the lease
+ * path and the tab recycler still capture on it, so a liveness-route outage
+ * cannot make warm rooms uncapturable, while the curator's coverage counts
+ * only proven-live rooms. Before 2026-12-15 every unknown read as live: a
+ * deleted warm room counted as live coverage forever and, with one more
+ * uncapturable room, kept the curator from looking for new rooms.
  */
-/** How long a warm room's liveness answer is reused by the lease path. */
-const LIVENESS_CACHE_MS = 60_000;
-
-export async function warmRoomIsLive(username: string, fetchImpl: typeof undiciRequest = undiciRequest): Promise<boolean> {
+export async function warmRoomIsLive(
+  username: string,
+  fetchImpl: typeof undiciRequest = undiciRequest
+): Promise<boolean | undefined> {
   try {
     const response = await fetchImpl(
       `https://www.tiktok.com/api-live/user/room/?uniqueId=${encodeURIComponent(username)}&sourceType=54&aid=1988`,
@@ -72,15 +81,15 @@ export async function warmRoomIsLive(username: string, fetchImpl: typeof undiciR
         headersTimeout: 5_000
       }
     );
-    if (response.statusCode !== 200) return true;
+    if (response.statusCode !== 200) return undefined;
     const text = await response.body.text();
-    const user = (JSON.parse(text) as { data?: { user?: { status?: number } } }).data?.user;
-    // Unknown shape = do not skip the capture; only a clear offline answer
-    // (status !== 2) with a parsable body saves the capture budget.
-    if (typeof user?.status !== 'number') return true;
-    return user.status === 2;
+    const body = JSON.parse(text) as { statusCode?: number; data?: { user?: { status?: number } } };
+    if (body.statusCode === USER_NOT_FOUND) return false;
+    const status = body.data?.user?.status;
+    if (typeof status !== 'number') return undefined;
+    return status === 2;
   } catch {
-    return true;
+    return undefined;
   }
 }
 
@@ -464,7 +473,7 @@ export interface ServerOptions {
    * (warmRoomIsLive). Injectable for tests; defaults to TikTok's own
    * api-live user route with the viewer UA.
    */
-  warmRoomIsLive?: (username: string) => Promise<boolean>;
+  warmRoomIsLive?: (username: string) => Promise<boolean | undefined>;
   /**
    * Called once per lease resolution that found nothing to serve. index.ts
    * nudges the warm-room curator with it, so an all-offline warm list is
@@ -507,8 +516,8 @@ export function createServer(options: ServerOptions): http.Server {
   // probed every tab-less warm room, and a burst of retrying listeners
   // turned that into hundreds of api-live calls a minute.
   const probe = options.warmRoomIsLive ?? warmRoomIsLive;
-  const liveness = new Map<string, { live: boolean; at: number }>();
-  const isLive = async (room: string): Promise<boolean> => {
+  const liveness = new Map<string, { live: boolean | undefined; at: number }>();
+  const isLive = async (room: string): Promise<boolean | undefined> => {
     const hit = liveness.get(room);
     if (hit && Date.now() - hit.at < LIVENESS_CACHE_MS) return hit.live;
     const live = await probe(room);
@@ -826,19 +835,18 @@ interface LeaseResolution {
  * recovery semantics are documented on the /v1/session row in README.md.
  *
  * The per-room capture breaker (the same instance /v1/sign consults) paces
- * a dead or live_new configured room's retries. It does NOT prevent the
- * pool's own PROFILE_ROTATE_FAILURES profile rotation — that accrual is
- * unconditional on thrown captures, and its threshold equals the breaker's.
- * One rotation per breaker cooldown cycle is the priced cost of a
- * misconfigured warm room; the actual control is SIGNER_WARM_ROOMS listing
- * classic, verified-live rooms only (README).
+ * a dead or live_new configured room's retries. Failed captures still accrue
+ * toward the pool's PROFILE_ROTATE_FAILURES profile rotation, across rooms,
+ * but the pool defers that rotation while the lane holds a servable warm
+ * tab, so failing captures of offline rooms cannot destroy the sessions
+ * this endpoint serves.
  */
 async function resolveSessionLease(
   viewer: ViewerPool,
   warmRooms: string[],
   breaker: CaptureBreaker,
   relay: RelayHub | undefined,
-  isLive: (username: string) => Promise<boolean>
+  isLive: (username: string) => Promise<boolean | undefined>
 ): Promise<LeaseResolution> {
   interface RoomOutcome {
     room: string;
@@ -873,7 +881,8 @@ async function resolveSessionLease(
   const captureCandidates = async (rooms: string[]): Promise<SessionLease | undefined> => {
     for (const room of rooms) {
       if (viewer.hasTab(room) || breaker.isRefused(room)) continue;
-      if (!(await isLive(room).catch(() => true))) continue;
+      // Only a definitive offline answer skips: unknown still captures.
+      if ((await isLive(room).catch(() => undefined)) === false) continue;
       try {
         const capture = await viewer.captureRoom(room);
         if (capture.wsUrl === '') {

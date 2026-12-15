@@ -726,7 +726,22 @@ export class ViewerPool {
     if (firstResult.ok) return recordSuccess(firstLane, firstResult.capture, 1);
     recordFailure(firstLane, firstResult.error.message, 1);
     if (firstLane.consecutiveFailures >= PROFILE_ROTATE_FAILURES) {
-      await this.rotateLaneProfile(firstLane);
+      // Rotation closes the lane's browser, and every warm tab on it goes
+      // with it. While one of them still serves a session, the failures
+      // are about the rooms being captured (offline, age-gated), not the
+      // profile: wiping it traded working sessions for a guess, which is
+      // how 2026-12-15's capture failures became a no_warm_session outage.
+      // The count keeps accruing, so the lane rotates once nothing serves.
+      const serving = this.servingRoomCount(firstLane);
+      if (serving > 0) {
+        this.options.logger?.warn('lane profile rotation deferred: lane still serves warm sessions', {
+          lane: firstLane.host || 'direct',
+          consecutive_failures: firstLane.consecutiveFailures,
+          serving_rooms: serving
+        });
+      } else {
+        await this.rotateLaneProfile(firstLane);
+      }
     }
 
     // Race the remaining candidate lanes: first capture wins, losers are
@@ -792,6 +807,18 @@ export class ViewerPool {
   private captureFailure(failures: Array<{ lane: string; error: string }>): Error {
     const summary = failures.map((f) => `${f.lane}: ${f.error}`).join(' | ');
     return new Error(`viewer capture failed across ${failures.length} lane(s): ${summary}`);
+  }
+
+  /** Registered tabs on this lane that still hold a leasable session. */
+  private servingRoomCount(lane: ProxyLane): number {
+    const key = laneKey(lane.host, lane.klass);
+    let serving = 0;
+    for (const [username, pinnedKey] of this.roomLane) {
+      if (pinnedKey !== key) continue;
+      const tab = this.tabs.get(username);
+      if (tab && tab.wsUrl !== '' && !tab.page.isClosed()) serving++;
+    }
+    return serving;
   }
 
   /**
