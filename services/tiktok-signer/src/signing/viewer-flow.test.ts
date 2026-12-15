@@ -425,6 +425,53 @@ describe('ViewerPool capture flow (fake pages)', () => {
     await pool.close();
   });
 
+  it('settles on the webcast socket when the page never issues an im/fetch', async () => {
+    // TikTok's live page since 2026-12-15: room enter, then the push
+    // socket, no /webcast/im/fetch/. Waiting for the fetch timed out every
+    // capture; the socket plus the cookie jar is the leasable session.
+    const pool = new ViewerPool({ userDataDir: '/tmp/x' });
+    const internals = poolInternals(pool);
+    const wsUrl = 'wss://webcast-ws.tiktok.com/webcast/im/ws_proxy/ws_reuse_supplement/?room_id=77&x=1';
+    const { page } = fakePage({ wsCreated: [wsUrl] });
+    internals.lanes.get('|primary')!.prewarmed.push(page);
+
+    vi.useFakeTimers();
+    try {
+      const attempt = pool.captureRoom('socketonly', { timeoutMs: 60_000 });
+      await vi.advanceTimersByTimeAsync(3_100);
+      const capture = await attempt;
+      expect(capture.wsUrl).toBe(wsUrl);
+      expect(capture.roomId).toBe('77');
+      expect(capture.protoBase64).toBe('');
+      expect(internals.tabs.get('socketonly')?.wsUrl).toBe(wsUrl);
+      expect(internals.lanes.get('|primary')!.consecutiveFailures).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      await pool.close();
+    }
+  });
+
+  it('keeps the im/fetch body when the fetch follows the socket within the grace', async () => {
+    // The double emits the socket first, then the fetch: a page that still
+    // fetches must win over the socket-only settle and keep its protobuf.
+    const pool = new ViewerPool({ userDataDir: '/tmp/x' });
+    const internals = poolInternals(pool);
+    const wsUrl = 'wss://webcast-ws.tiktok.com/webcast/im/ws_proxy/ws_reuse_supplement/?room_id=77';
+    const { page } = fakePage({
+      wsCreated: [wsUrl],
+      responses: [
+        { url: 'https://webcast.tiktok.com/webcast/im/fetch/?room_id=42', status: 200, body: GOOD_BODY }
+      ]
+    });
+    internals.lanes.get('|primary')!.prewarmed.push(page);
+
+    const capture = await pool.captureRoom('bothshapes', { timeoutMs: 10_000 });
+    expect(capture.protoBase64).toBe(GOOD_BODY.toString('base64'));
+    expect(capture.roomId).toBe('42');
+    expect(capture.wsUrl).toBe(wsUrl);
+    await pool.close();
+  });
+
   it('keeps the previous wsUrl and its original capturedAt when a warm re-capture sees no fresh socket', async () => {
     const pool = new ViewerPool({ userDataDir: '/tmp/x' });
     const internals = poolInternals(pool);
@@ -499,6 +546,53 @@ describe('ViewerPool capture flow (fake pages)', () => {
       vi.useRealTimers();
     }
     expect((page as unknown as { cdpDetached: () => boolean }).cdpDetached()).toBe(true);
+    await pool.close();
+  });
+
+  async function failOnePastRotationThreshold(pool: ViewerPool) {
+    const internals = poolInternals(pool);
+    const lane = internals.lanes.get('|primary')!;
+    lane.consecutiveFailures = 2;
+    const { page: zombie } = fakePage({ livePlayerFoundAt: Number.MAX_SAFE_INTEGER });
+    lane.prewarmed.push(zombie);
+    vi.useFakeTimers();
+    const attempt = pool.captureRoom('offlineroom', { timeoutMs: 60_000 });
+    const outcome = expect(attempt).rejects.toThrow(/live player not up/);
+    try {
+      await vi.advanceTimersByTimeAsync(15_100);
+      await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it('defers the profile rotation while the lane still serves a warm session', async () => {
+    // 2026-12-15: three failed captures of other rooms rotated the only
+    // lane and closed every warm tab with its browser; every lease after
+    // that answered no_warm_session.
+    const pool = new ViewerPool({ userDataDir: '/tmp/x' });
+    const internals = poolInternals(pool);
+    const { page: warm } = fakePage({});
+    seedTab(internals, 'warmroom', warm, 'wss://webcast-ws.example/ws');
+
+    await failOnePastRotationThreshold(pool);
+
+    expect(internals.tabs.has('warmroom')).toBe(true);
+    expect(warm.isClosed()).toBe(false);
+    expect(internals.lanes.get('|primary')!.consecutiveFailures).toBe(3);
+    await pool.close();
+  });
+
+  it('rotates the profile once no tab on the lane can serve', async () => {
+    const pool = new ViewerPool({ userDataDir: '/tmp/x' });
+    const internals = poolInternals(pool);
+    const { page: unservable } = fakePage({});
+    seedTab(internals, 'emptyroom', unservable, '');
+
+    await failOnePastRotationThreshold(pool);
+
+    expect(internals.tabs.has('emptyroom')).toBe(false);
+    expect(internals.lanes.get('|primary')!.consecutiveFailures).toBe(0);
     await pool.close();
   });
 

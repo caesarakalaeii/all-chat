@@ -115,6 +115,40 @@ describe('WarmCurator', () => {
     expect(calls.captures).toEqual([]);
   });
 
+  it('does not count an unknown liveness answer as coverage', async () => {
+    // 2026-12-15: every tab gone, a deleted seed room read as live, and the
+    // curator never looked for new rooms while no warm room was live.
+    const { viewer, calls } = stubbedViewer({ captures: { fresh: { wsUrl: 'wss://webcast.example/ws' } } });
+    const warmRooms = new Set(['blinda', 'blindb']);
+    const curator = new WarmCurator({
+      warmRooms,
+      canaryRooms: new Set(),
+      viewer,
+      isLive: async (room) => (room === 'fresh' ? true : undefined),
+      discover: async () => ['fresh']
+    });
+    await curator.tick();
+    expect(calls.captures).toEqual(['fresh']);
+    expect(warmRooms.has('fresh')).toBe(true);
+  });
+
+  it('does not count a live room whose captures the breaker refuses as coverage', async () => {
+    // An age-gated warm room is live per TikTok but never yields a
+    // session: counted as coverage it held the floor on 2026-12-15.
+    const { viewer, calls } = stubbedViewer({ captures: { fresh: { wsUrl: 'wss://webcast.example/ws' } } });
+    const warmRooms = new Set(['agegateda', 'agegatedb']);
+    const curator = new WarmCurator({
+      warmRooms,
+      canaryRooms: new Set(),
+      viewer,
+      isLive: async () => true,
+      isRefused: (room) => room.startsWith('agegated'),
+      discover: async () => ['fresh']
+    });
+    await curator.tick();
+    expect(calls.captures).toEqual(['fresh']);
+  });
+
   it('acquires a discovered live room via a classic capture', async () => {
     const { viewer, calls } = stubbedViewer({
       captures: { newroom: { wsUrl: 'wss://webcast.example/ws' } }

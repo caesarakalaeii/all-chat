@@ -31,9 +31,9 @@
  *   navigation, no im/fetch tap;
  * - candidates are filtered (never canary rooms, never currently listed,
  *   never failed recently), liveness-checked, then capture-verified: the
- *   capture IS the classic-ness test — only a room whose live page emits
- *   the harvestable im/fetch passes, and a passing capture leaves the room
- *   warm, which is the point;
+ *   capture IS the classic-ness test — only a room whose live page opens
+ *   the harvestable webcast socket passes, and a passing capture leaves the
+ *   room warm, which is the point;
  * - budget discipline is encoded, not a habit: at most MAX_ACQUISITIONS
  *   capture attempts per cycle, and any discovery or capture 403 benches
  *   the whole curator for BENCH_ON_403_MS (the manual rule this replaces:
@@ -43,8 +43,9 @@
  *   curator failed, not the primary signal.
  *
  * Failure posture is conservative: any uncertainty (discovery page fails,
- * liveness probe errors — those fail open like the lease path, candidates
- * exhausted) leaves the existing list untouched. The curator can only ADD
+ * candidates exhausted) leaves the existing list untouched. Coverage counts
+ * only warm tabs and proven-live rooms: an unknown liveness answer is not
+ * coverage, so a blind probe cannot hold the floor. The curator can only ADD
  * verified-live, capture-proven rooms; it never removes a room (removal
  * stays a human call — a listed room failing captures is the breaker's and
  * the alert's business).
@@ -54,8 +55,8 @@ import type { Page } from 'puppeteer';
 import type { ViewerPool } from './viewer.js';
 import { warmRoomIsLive } from '../api.js';
 
-/** Liveness probe seam type: TRUE = live (or unknown — fail open). */
-export type IsLive = (username: string) => Promise<boolean>;
+/** Liveness probe seam type: true = live, false = offline, undefined = unknown. */
+export type IsLive = (username: string) => Promise<boolean | undefined>;
 
 /** Discovery seam type: run on a pool page, return candidate handles. */
 export type Discover = () => Promise<string[] | undefined>;
@@ -73,6 +74,13 @@ export interface WarmCuratorOptions {
   discover?: Discover;
   /** Coverage floor: run acquisition while live rooms + tabs < this. */
   minCover?: number;
+  /**
+   * Whether the capture breaker refuses a room (CaptureBreaker.isRefused,
+   * the instance the lease path records into). A live room whose captures
+   * keep failing (age-gated, live_new) serves no session, so it is not
+   * coverage. Defaults to refusing nothing.
+   */
+  isRefused?: (username: string) => boolean;
 }
 
 /** Probe cadence. Idle cost: one api-live request per tab-less warm room. */
@@ -118,6 +126,7 @@ export class WarmCurator {
   private readonly isLive: IsLive;
   private readonly discover: Discover;
   private readonly minCover: number;
+  private readonly isRefused: (username: string) => boolean;
   private readonly failures = new Map<string, number>();
   private benchedUntil = 0;
   private lastNudge = 0;
@@ -132,6 +141,7 @@ export class WarmCurator {
     this.isLive = options.isLive ?? ((username) => warmRoomIsLive(username));
     this.discover = options.discover ?? (() => discoverViaFeed(options.viewer));
     this.minCover = options.minCover ?? DEFAULT_MIN_COVER;
+    this.isRefused = options.isRefused ?? (() => false);
   }
 
   /** Whether an error is a bench-worthy refusal (HTTP 403 from TikTok). */
@@ -148,9 +158,12 @@ export class WarmCurator {
         cover++;
         continue;
       }
-      // Fail-open probe: an unreachable liveness route counts the room as
-      // covered rather than triggering acquisition on a route outage.
-      if (await this.isLive(room).catch(() => true)) cover++;
+      // A refused room is live (or not) but cannot be captured: no coverage.
+      if (this.isRefused(room)) continue;
+      // Only a proven-live room is coverage. Counting unknown as live let a
+      // deleted warm room (user_not_found) hold the floor while nothing was
+      // live (2026-12-15); a wasted discovery pass costs far less.
+      if ((await this.isLive(room).catch(() => undefined)) === true) cover++;
     }
     return cover;
   }
@@ -194,8 +207,10 @@ export class WarmCurator {
       const failedAt = this.failures.get(room);
       if (failedAt !== undefined && Date.now() - failedAt < FAILED_COOLDOWN_MS) continue;
       // Liveness gate before the capture: an offline candidate can never
-      // emit the im/fetch, and the capture budget is the scarce resource.
-      if (!(await this.isLive(room).catch(() => false))) continue;
+      // open the webcast socket, and the capture budget is the scarce
+      // resource. Unknown still captures: the candidate came off the live
+      // feed, and the capture is the real test.
+      if ((await this.isLive(room).catch(() => false)) === false) continue;
       attempts++;
       try {
         const capture = await this.viewer.captureRoom(room);

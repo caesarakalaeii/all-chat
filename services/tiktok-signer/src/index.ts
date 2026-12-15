@@ -24,6 +24,7 @@
 */
 
 import { createServer } from './api.js';
+import { CaptureBreaker } from './signing/capture-breaker.js';
 import { RelayHub } from './signing/relay.js';
 import { SigningSession } from './signing/session.js';
 import { ViewerPool, findDualListedRooms } from './signing/viewer.js';
@@ -154,11 +155,15 @@ const viewer = viewerMode
 // default until the caesar flag flip - the seed list alone must keep
 // serving, and an off-curve curator can simply be turned off.
 const autocurate = (process.env.SIGNER_WARM_AUTOCURATE || '').trim().toLowerCase() === 'on';
+// One breaker for the lease path and the curator: a warm room whose
+// captures keep failing must not count as the curator's coverage.
+const captureBreaker = new CaptureBreaker();
 const curator = autocurate && viewer
   ? new WarmCurator({
       warmRooms: warmRoomSet,
       canaryRooms,
       viewer,
+      isRefused: (room) => captureBreaker.isRefused(room),
       logger: { info: logger.info, warn: logger.warn }
     })
   : undefined;
@@ -213,7 +218,7 @@ if (viewer && warmRoomSet.size > 0 && tabRecycleHours > 0) {
   }).start();
 }
 
-const server = createServer({ port: PORT, session, viewer, relay, canaryRooms, relayFallbackEnabled, warmRooms: warmRoomSet, onNoSession: () => { void curator?.nudge(); }, logger });
+const server = createServer({ port: PORT, session, viewer, captureBreaker, relay, canaryRooms, relayFallbackEnabled, warmRooms: warmRoomSet, onNoSession: () => { void curator?.nudge(); }, logger });
 
 server.listen(PORT, () => {
   logger.info('tiktok-signer listening', { port: PORT });

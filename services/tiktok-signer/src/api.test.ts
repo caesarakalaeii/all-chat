@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { request as undiciRequestMock } from 'undici';
-import { createServer, type ServerOptions } from './api.js';
+import { createServer, warmRoomIsLive, type ServerOptions } from './api.js';
 import type { SigningSession, SignerIdentity } from './signing/session.js';
 import type { ViewerPool, RoomCapture, SessionLease } from './signing/viewer.js';
 import type { RelayHub } from './signing/relay.js';
@@ -545,28 +545,27 @@ describe('GET /v1/session', () => {
     );
   });
 
-  it('still attempts the capture when the liveness probe fails', async () => {
-    // A liveness-route outage must not make warm rooms uncapturable:
-    // the probe erroring (or answering an unknown shape) means TRUE.
-    const { viewer, calls } = stubbedViewer({
-      leases: {},
-      hasTabs: { rooma: false },
-      captures: { rooma: { lease: lease() } }
-    });
-    await withServer(
-      {
-        viewer,
-        warmRooms: ['rooma'],
-        warmRoomIsLive: async () => {
-          throw new Error('liveness route down');
-        }
+  it('still attempts the capture when the liveness probe fails or cannot tell', async () => {
+    // A liveness-route outage must not make warm rooms uncapturable: a
+    // thrown probe and an unknown answer both still capture; only a
+    // definitive offline answer skips.
+    for (const warmRoomIsLive of [
+      async (): Promise<boolean | undefined> => {
+        throw new Error('liveness route down');
       },
-      async (base) => {
+      async (): Promise<boolean | undefined> => undefined
+    ]) {
+      const { viewer, calls } = stubbedViewer({
+        leases: {},
+        hasTabs: { rooma: false },
+        captures: { rooma: { lease: lease() } }
+      });
+      await withServer({ viewer, warmRooms: ['rooma'], warmRoomIsLive }, async (base) => {
         const res = await getJson(base, '/v1/session');
         expect(res.status).toBe(200);
         expect(calls.captures).toEqual(['rooma']);
-      }
-    );
+      });
+    }
   });
 
   it('falls through to the next candidate when a capture throws, accruing breaker failures', async () => {
@@ -866,3 +865,27 @@ async function leaseOutcomeCounts(base: string): Promise<Record<string, number>>
   }
   return counts;
 }
+
+describe('warmRoomIsLive', () => {
+  function answering(statusCode: number, body: string): typeof undiciRequestMock {
+    const respond = async () => ({ statusCode, body: { text: async () => body } });
+    return respond as unknown as typeof undiciRequestMock;
+  }
+
+  it('reads live and offline from the user status', async () => {
+    expect(await warmRoomIsLive('a', answering(200, '{"statusCode":0,"data":{"user":{"status":2}}}'))).toBe(true);
+    expect(await warmRoomIsLive('a', answering(200, '{"statusCode":0,"data":{"user":{"status":4}}}'))).toBe(false);
+  });
+
+  it('treats a deleted or renamed account as offline, not unknown', async () => {
+    // A deleted warm room answered user_not_found, read as live, and held
+    // the curator's coverage floor while nothing was live (2026-12-15).
+    expect(await warmRoomIsLive('gone', answering(200, '{"statusCode":19881007,"message":"user_not_found"}'))).toBe(false);
+  });
+
+  it('answers unknown, never live, when it cannot tell', async () => {
+    expect(await warmRoomIsLive('a', answering(403, ''))).toBeUndefined();
+    expect(await warmRoomIsLive('a', answering(200, 'not json'))).toBeUndefined();
+    expect(await warmRoomIsLive('a', answering(200, '{"statusCode":0,"data":{}}'))).toBeUndefined();
+  });
+});

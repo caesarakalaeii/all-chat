@@ -930,10 +930,13 @@ func (h *SourcesHandler) HandleAddSource(c *gin.Context) {
 
 	// TikTok handles are lowercase, and TikTok's lookups are case-sensitive: "MrBeast"
 	// returns user_not_found where "mrbeast" resolves, so a mixed-case handle is never live.
-	// Altstream usernames are case-insensitive and keyed lowercased (ADR-0082); the
-	// username charset is checked by source.Validate below.
+	// A pasted "@handle" loses its @. Altstream usernames are case-insensitive and keyed
+	// lowercased (ADR-0082). Both charsets are checked by source.Validate below.
 	if req.Platform == "tiktok" || req.Platform == "altstream" {
 		channelID = strings.ToLower(strings.TrimSpace(channelID))
+	}
+	if req.Platform == "tiktok" {
+		channelID = strings.TrimPrefix(channelID, "@")
 	}
 
 	// For Kick, validate that channel_id is a valid slug (not a numeric ID)
@@ -1352,7 +1355,7 @@ func (h *SourcesHandler) HandleAddSourceAuto(c *gin.Context) {
 
 	// See HandleAddSource: TikTok lookups are case-sensitive and handles are lowercase.
 	if req.Platform == "tiktok" {
-		channelID = strings.ToLower(strings.TrimSpace(channelID))
+		channelID = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(channelID)), "@")
 	}
 
 	// For Kick, validate that channel_id is a valid slug (not a numeric ID)

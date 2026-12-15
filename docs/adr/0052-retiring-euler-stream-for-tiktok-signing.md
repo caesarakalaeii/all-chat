@@ -2,7 +2,7 @@
 
 **Date**: 2026-08-14
 **Status**: Accepted
-**Revised**: 2026-11-18
+**Revised**: 2026-12-15
 **Deciders**: caesarakalaeii
 
 ## Implementation (current state)
@@ -38,14 +38,21 @@ Two incident follow-ups, absorbed into the current design:
   undici fetch fails, a real-display Chromium succeeds — TikTok judges the
   session, not the signature). The signer's **page-viewer mode**
   (`src/signing/viewer.ts`, `SIGNER_VIEWER_MODE=page`) runs a non-headless
-  browser tab per room on the streamer's live page, capturing the SDK-signed
-  im/fetch the player itself receives and returning the same
-  `{fetchResult, fetchResultCookieHeader}` contract; it needs a real rendering
-  stack (Xvfb measured insufficient; removed renderer-spoof args had caused a
-  full `viewer_capture_failed` failure). The listener's push WebSocket
-  meanwhile mirrors Chrome's TLS ClientHello (`tls-impersonate`,
-  `src/ws/chrome-tls.ts`). Verified live by `src/sign/euler-free.live.test.ts`
-  (opt-in `TIKTOK_LIVE_TESTS=1`): Euler demonstrably is not on that path.
+  browser tab per room on the streamer's live page and captures the session
+  the player itself receives; it needs a real rendering stack (Xvfb measured
+  insufficient; removed renderer-spoof args had caused a full
+  `viewer_capture_failed` failure). Since 2026-12-15 TikTok's live page no
+  longer issues `/webcast/im/fetch/`: it enters the room and opens the push
+  socket directly. A capture therefore settles on the page's webcast socket
+  (`wsUrl` plus the page's cookie jar, which is all the `pure-node` lease
+  needs) when no im/fetch follows within a short grace, and keeps the im/fetch
+  protobuf only for a page that still sends one. `/v1/sign` then answers with
+  an empty `fetchResult`, so `self` and `shadow` have nothing to decode;
+  `pure-node` synthesizes its own fetch result and is the mode that works.
+  The listener's push WebSocket meanwhile mirrors Chrome's TLS ClientHello
+  (`tls-impersonate`, `src/ws/chrome-tls.ts`). Verified live by
+  `src/sign/euler-free.live.test.ts` (opt-in `TIKTOK_LIVE_TESTS=1`): Euler
+  demonstrably is not on that path.
 
 ## Context
 
