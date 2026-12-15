@@ -452,6 +452,27 @@ describe('GET /v1/session', () => {
     );
   });
 
+  it('does not capture an unknown-liveness room while a shared session serves', async () => {
+    // 2026-12-15, after the socket-capture fix: the probe answered unknown
+    // for offline seed rooms, and every lease refresh that could have been
+    // shared paid a 90s capture on one of them, firing WarmCaptureFailing.
+    const { viewer, calls } = stubbedViewer({
+      leases: { rooma: lease() },
+      hasTabs: { rooma: true, roomb: false },
+      captures: { roomb: { lease: lease() } }
+    });
+    await withServer(
+      { viewer, warmRooms: ['rooma', 'roomb'], warmRoomIsLive: async () => undefined },
+      async (base) => {
+        await getJson(base, '/v1/session?consumer=pod-a');
+        const second = await getJson(base, '/v1/session?consumer=pod-b');
+        expect(second.status).toBe(200);
+        expect(second.body.room).toBe('rooma');
+        expect(calls.captures).toEqual([]);
+      }
+    );
+  });
+
   it('reuses a session when consumers outnumber servable warm rooms', async () => {
     // More pods than warm sessions must still be served: sharing a
     // session is the old behaviour and is correct, just rationed.

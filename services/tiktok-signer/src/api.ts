@@ -881,8 +881,13 @@ async function resolveSessionLease(
   const captureCandidates = async (rooms: string[]): Promise<SessionLease | undefined> => {
     for (const room of rooms) {
       if (viewer.hasTab(room) || breaker.isRefused(room)) continue;
-      // Only a definitive offline answer skips: unknown still captures.
-      if ((await isLive(room).catch(() => undefined)) === false) continue;
+      // Offline never captures. Unknown captures only when nothing serves:
+      // with a shared session in hand, growing this consumer its own one is
+      // an optimisation, and on an egress whose probe TikTok 403s, unknown is
+      // mostly an offline seed room that burns a 90s capture timeout and
+      // fires WarmCaptureFailing while delivery is healthy (2026-12-15).
+      const live = await isLive(room).catch(() => undefined);
+      if (live === false || (live === undefined && shared)) continue;
       try {
         const capture = await viewer.captureRoom(room);
         if (capture.wsUrl === '') {
