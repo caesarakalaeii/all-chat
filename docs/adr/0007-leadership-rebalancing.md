@@ -2,7 +2,7 @@
 
 **Date**: 2026-03-28
 **Status**: Accepted
-**Revised**: 2026-11-03
+**Revised**: 2026-12-15
 
 ## Context
 
@@ -15,6 +15,7 @@ Peer-aware rebalancing in the shared `LeadershipCoordinator`:
 - Each pod registers in Redis via source-manager `POST /leadership/peers/register` (`services/source-manager/cmd/main.go`, handler in `services/source-manager/election/leader.go`): a sorted set `peers:{platform}` with one member per pod scored by expiry timestamp, refreshed per registration, returning the active peer count.
 - `Stabilized Rebalance` releases the pod's excess leases only after the peer count has been stable for `DefaultRebalanceStabilizationPeriod` (30s, `shared/sourcemanager/coordinator.go`), preventing oscillation while pods scale. Go callers keep a rebalanced-out exclusion for one demand cycle so the pod does not immediately re-claim the streams it released (`services/twitch-listener/channels/manager.go`).
 - The tiktok-listener TS port (`src/coordination/leadership.ts`, `rebalance()`) carries the same gate and exclusion, is driven from its 25s demand safety-net poll, and takes `maxPerPod` (`TIKTOK_MAX_STREAMS_PER_POD`, default 20): a pod must never hold more leases than it can connect, since a leased-but-unconnectable stream is deaf everywhere.
+- Peers whose egress TikTok blocks on the live-status routes are left out of the tiktok-listener's fair share (`rebalance(..., blockedPeers)`): such a pod hands its offline rooms to healthy peers with free capacity (`src/coordination/egress-handoff.ts`, fleet state in Redis), and counting it would make the receiving pods shed those rooms again.
 
 Alternatives rejected: consistent hashing (all pods must agree on ring state); central assignment by source-manager (assignment queries and migration events); lock stealing (message gaps during forced handoff).
 

@@ -24,6 +24,7 @@
   - Reduces unnecessary load on downstream services
 
 ### Added
+- **Egress hand-off**: TikTok answers the live-status routes with 403 from some node IPs for hours at a time; from 2026-12-12 the pod on caesar3 got 600 to 2,000 of them an hour every evening and could not tell when its offline rooms went live. After 5 consecutive all-403 checks a pod now counts as blocked, releases its offline leases to healthy peers with free capacity, keeps its connected rooms, and claims nothing new while a peer has room. Fleet state is published to Redis on each demand poll. New metrics: `tiktok_egress_blocked`, `tiktok_egress_handoff_rooms_total`.
 - **Message Deduplication System**:
   - Tracks seen message IDs with 5-minute TTL (configurable via `TIKTOK_DEDUP_TTL_MS`)
   - Automatic cleanup every minute (configurable via `TIKTOK_DEDUP_CLEANUP_INTERVAL_MS`)

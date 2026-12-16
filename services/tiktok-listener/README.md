@@ -187,6 +187,19 @@ TIKTOK_MAX_STREAMS_PER_POD=20         # Hard cap on concurrent WebSocket connect
                                       # Euler (ADR-0052)
 ```
 
+### Egress hand-off
+
+TikTok answers the live-status routes with 403 from some node IPs for hours at a time (the pod on
+caesar3, every evening from 2026-12-12). After 5 consecutive checks in which every route answered
+403 or "you might be blocked", a pod counts its egress as blocked (`tiktok_egress_blocked`). On each
+demand poll every pod publishes its lease count, cap and blocked flag to Redis
+(`tiktok:listener:fleet:<pod>`, 60s TTL). A blocked pod releases its offline leases into the free
+capacity of healthy peers (`tiktok_egress_handoff_rooms_total`), keeps its connected rooms, and
+claims nothing new while a healthy peer still has room. With no healthy peer or no free capacity it
+keeps everything, as before. Healthy pods leave blocked peers out of their fair share so they keep
+what they absorbed. A probe check every 5 minutes, or any check that reaches TikTok, clears the
+block. Code: `src/coordination/egress-handoff.ts`.
+
 ### WebSocket signing
 
 `tiktok-live-connector` cannot open a TikTok LIVE WebSocket without a signed URL, and by default

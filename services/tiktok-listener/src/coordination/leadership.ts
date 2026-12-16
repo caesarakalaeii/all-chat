@@ -224,6 +224,11 @@ export class LeadershipCoordinator {
     return this.leases.size;
   }
 
+  /** The streams this pod currently leases. */
+  getLeasedStreams(): string[] {
+    return [...this.leases.keys()];
+  }
+
   /**
    * ADR-0007 rebalancing, ported from shared/sourcemanager/coordinator.go.
    *
@@ -248,11 +253,16 @@ export class LeadershipCoordinator {
    * scale events: the first call after a peer-count change only records the new
    * count; releases happen once the count has been stable for
    * REBALANCE_STABILIZATION_MS.
+   *
+   * `blockedPeers` leaves peers whose egress TikTok blocks out of the fair
+   * share (see egress-handoff.ts): they hand their offline rooms to the rest,
+   * and counting them would make the receiving pods shed those rooms again.
    */
   async rebalance(
     totalStreams: number,
     maxPerPod?: number,
-    secondsSinceLastMessage?: (streamID: string) => number | undefined
+    secondsSinceLastMessage?: (streamID: string) => number | undefined,
+    blockedPeers = 0
   ): Promise<string[]> {
     let peerCount: number;
     try {
@@ -265,7 +275,7 @@ export class LeadershipCoordinator {
       return [];
     }
 
-    if (peerCount <= 0) peerCount = 1;
+    peerCount = Math.max(1, peerCount - blockedPeers);
 
     const now = Date.now();
     if (!this.rebalanceState || this.rebalanceState.lastPeerCount !== peerCount) {

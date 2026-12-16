@@ -22,7 +22,10 @@ import type * as Connector from 'tiktok-live-connector';
 import { TikTokStatusChecker } from './status-checker.js';
 import type { RelayLookup, UsRelay } from './us-relay.js';
 
-const euLookups = vi.hoisted(() => ({ count: 0 }));
+const euLookups = vi.hoisted(() => ({
+  count: 0,
+  routeErrors: ['Failed to extract the LiveRoom object from SIGI_STATE.', 'API Error 19881007 (user_not_found)'],
+}));
 
 // vi.mock is hoisted above the imports, so status-checker sees this stub.
 vi.mock('tiktok-live-connector', async (importOriginal) => {
@@ -35,10 +38,7 @@ vi.mock('tiktok-live-connector', async (importOriginal) => {
         throw new actual.InvalidResponseCompositeError(
           {
             routeId: 'fetchIsLiveRoute',
-            requestErrs: [
-              new Error('Failed to extract the LiveRoom object from SIGI_STATE.'),
-              new Error('API Error 19881007 (user_not_found)'),
-            ],
+            requestErrs: euLookups.routeErrors.map((message) => new Error(message)),
           },
           'Failed to retrieve live status from all sources.'
         );
@@ -99,5 +99,31 @@ describe('TikTokStatusChecker US relay fallback', () => {
 
     expect(result.isLive).toBe(false);
     expect(result.error).toBeInstanceOf(InvalidResponseCompositeError);
+  });
+});
+
+describe('TikTokStatusChecker egress block detection', () => {
+  const logger = () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() });
+
+  it('reports the egress blocked after consecutive all-403 checks, and clears on an answer', async () => {
+    const answering = euLookups.routeErrors;
+    // As the caesar3 pod logged them on 2026-12-15.
+    euLookups.routeErrors = [
+      '[fetchRoomInfoHtmlRoute] Failed to extract the SIGI_STATE HTML tag, you might be blocked by TikTok.',
+      'Request failed with status code 403 (Forbidden): GET https://www.tiktok.com/api-live/user/room/',
+    ];
+    try {
+      const checker = new TikTokStatusChecker(logger());
+      for (const handle of ['room_a', 'room_b', 'room_c', 'room_d']) await checker.checkLiveStatus(handle);
+      expect(checker.isEgressBlocked()).toBe(false);
+      await checker.checkLiveStatus('room_e');
+      expect(checker.isEgressBlocked()).toBe(true);
+
+      euLookups.routeErrors = answering;
+      await checker.checkLiveStatus('room_f');
+      expect(checker.isEgressBlocked()).toBe(false);
+    } finally {
+      euLookups.routeErrors = answering;
+    }
   });
 });
