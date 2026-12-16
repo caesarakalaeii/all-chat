@@ -56,6 +56,8 @@ export class PrometheusMetrics {
   private connectBudgetWaitingRooms: Gauge;
   private connectBudgetOldestWait: Gauge;
   private connectBudgetThrottled: Gauge;
+  private egressBlocked: Gauge;
+  private egressHandoffRooms: Counter<string>;
   private detectionSkippedTotal: Counter<string>;
   private usernamesAtRisk: Gauge<string>;
   private autoRecoveryTotal: Counter<string>;
@@ -208,6 +210,20 @@ export class PrometheusMetrics {
     this.connectBudgetThrottled = new Gauge({
       name: 'tiktok_connect_budget_throttled',
       help: 'Whether a refused TikTok handshake has the connect budget on its reduced rate (0/1)',
+      registers: [this.registry]
+    });
+
+    // Egress hand-off (coordination/egress-handoff.ts): whether TikTok refuses
+    // this pod's live-status checks, and how many offline rooms it gave away.
+    this.egressBlocked = new Gauge({
+      name: 'tiktok_egress_blocked',
+      help: 'Whether TikTok refuses this pod\'s live-status checks with 403 (0/1)',
+      registers: [this.registry]
+    });
+
+    this.egressHandoffRooms = new Counter({
+      name: 'tiktok_egress_handoff_rooms_total',
+      help: 'Offline rooms this pod released to a peer because its egress was blocked',
       registers: [this.registry]
     });
 
@@ -429,6 +445,14 @@ export class PrometheusMetrics {
     this.connectBudgetWaitingRooms.set(status.waitingRooms);
     this.connectBudgetOldestWait.set(status.oldestWaitMs / 1000);
     this.connectBudgetThrottled.set(status.throttled ? 1 : 0);
+  }
+
+  setEgressBlocked(blocked: boolean): void {
+    this.egressBlocked.set(blocked ? 1 : 0);
+  }
+
+  recordEgressHandoff(rooms: number): void {
+    this.egressHandoffRooms.inc(rooms);
   }
 
   // Lane-pinning outcome per connect: pinned | unpinned_no_lane | skipped | failed

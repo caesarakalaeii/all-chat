@@ -81,6 +81,7 @@ import { warmTargetTab } from './sign/warm-target-tab.js';
 // Import coordination modules (leadership-based)
 import { SourceManagerClient } from './coordination/client.js';
 import { LeadershipCoordinator } from './coordination/leadership.js';
+import { FleetRegistry, planHandoff, type FleetPeer } from './coordination/egress-handoff.js';
 
 // Import demand subscriber (Phase 5)
 import { DemandSubscriber, DemandSource } from './demand/subscriber.js';
@@ -152,6 +153,11 @@ const DEMAND_SAFETY_INTERVAL_MS = parseInt(process.env.DEMAND_SAFETY_INTERVAL_MS
 // reaches its claim loop, and the releasing pod re-took the lease ~26s later
 // whenever the other pod had not claimed it yet.
 const REBALANCE_HOLD_MS = 2 * DEMAND_SAFETY_INTERVAL_MS;
+
+// While this pod's egress is blocked and it has handed its offline rooms
+// away, nothing exercises the live-status routes any more; one check this
+// often notices that TikTok answers again.
+const EGRESS_PROBE_INTERVAL_MS = 5 * 60_000;
 
 // Coordinator configuration (Phase 6)
 const COORDINATOR_URL = process.env.COORDINATOR_URL || 'http://source-manager:8088';
@@ -540,6 +546,12 @@ export class TikTokListenerService {
   private sourceManagerClient?: SourceManagerClient;
   private leadershipCoordinator?: LeadershipCoordinator;
 
+  // Egress hand-off (coordination/egress-handoff.ts): this pod's view of the
+  // fleet, and whether the last plan lets it claim rooms nobody holds.
+  private fleetRegistry?: FleetRegistry;
+  private handoffClaimNew = true;
+  private lastEgressProbeAt = 0;
+
   // Signer identity (user agent + fingerprint the signer's signatures are bound
   // to), fetched once from the signer service when self signing is configured.
   // Connections pin their device presets to it so the /im/fetch/ identity, the
@@ -755,6 +767,10 @@ export class TikTokListenerService {
 
         this.sourceManagerClient = new SourceManagerClient(COORDINATOR_URL, SERVICE_JWT_SECRET, logger);
         this.leadershipCoordinator = new LeadershipCoordinator('tiktok', this.sourceManagerClient, logger);
+        // Keyed by pod name, not the per-process caller ID: a restarted
+        // container overwrites its own entry instead of leaving a ghost peer
+        // for a TTL.
+        this.fleetRegistry = new FleetRegistry(this.redis, POD_NAME);
 
         // Register as active peer for rebalancing
         const peerCount = await this.sourceManagerClient.registerPeer(
@@ -1161,6 +1177,12 @@ export class TikTokListenerService {
       }
       // Skip if already active, connecting, or waiting in the poller for live status
       if (!this.activeStreams.has(username) && !this.connectingStreams.has(username) && !this.livePoller.isTargetActive(username)) {
+        // Egress blocked and a healthy peer has room: leave unowned rooms to
+        // it rather than take back what this pod just handed off.
+        if (!this.handoffClaimNew && !this.leadershipCoordinator?.hasLeadership(username)) {
+          logger.debug('Skipping stream (egress blocked, a peer has room)', { username });
+          continue;
+        }
         // Try to claim leadership — if another pod holds it, skip
         if (this.leadershipCoordinator) {
           const acquired = await this.leadershipCoordinator.ensureLeadership(
@@ -1221,10 +1243,15 @@ export class TikTokListenerService {
             .getStats()
             .usernames.map((u) => [u.username, u.last_message_seconds_ago] as const)
         );
+        const egressBlocked = this.statusChecker.isEgressBlocked();
+        this.metrics.setEgressBlocked(egressBlocked);
+        const peers = await this.exchangeFleetState(egressBlocked);
         const released = await this.leadershipCoordinator.rebalance(
           demanded.size,
           TIKTOK_MAX_STREAMS_PER_POD,
-          (username) => freshness.get(username)
+          (username) => freshness.get(username),
+          // A blocked pod counts everyone; the others leave the blocked out.
+          egressBlocked ? 0 : peers.filter((peer) => peer.blocked).length
         );
         // Set every hold synchronously before any teardown awaits: a Pub/Sub
         // snapshot can arrive mid-teardown, and a lease released by rebalance()
@@ -1243,12 +1270,76 @@ export class TikTokListenerService {
           // under a fresh lease.
           await this.disconnectFromStream(username);
         }
+        if (egressBlocked) {
+          await this.handOffOfflineRooms(peers, demanded);
+        } else {
+          this.handoffClaimNew = true;
+        }
       }
 
       await this.handleDemandUpdate(demanded);
     } catch (err) {
       logger.error('Demand fallback poll error', { error: String(err) });
     }
+  }
+
+  /** Publish this pod's lease state and read its peers'; none when Redis fails. */
+  private async exchangeFleetState(egressBlocked: boolean): Promise<FleetPeer[]> {
+    if (!this.fleetRegistry || !this.leadershipCoordinator) return [];
+    try {
+      return await this.fleetRegistry.exchange({
+        leases: this.leadershipCoordinator.getLeaseCount(),
+        cap: TIKTOK_MAX_STREAMS_PER_POD,
+        blocked: egressBlocked,
+      });
+    } catch (err) {
+      // No fleet view means no hand-off: planHandoff with no peers keeps
+      // every room, which is the behaviour before the hand-off existed.
+      logger.warn('Fleet state exchange failed', { error: String(err) });
+      return [];
+    }
+  }
+
+  /**
+   * This pod's egress is blocked: release offline rooms into the free
+   * capacity of healthy peers (planHandoff), hold them so this pod does not
+   * re-claim them, and probe the live-status routes now and then so the pod
+   * notices when TikTok answers again. Connected rooms stay.
+   */
+  private async handOffOfflineRooms(peers: FleetPeer[], demanded: Map<string, DemandSource>): Promise<void> {
+    if (!this.leadershipCoordinator) return;
+    const releasable = this.leadershipCoordinator
+      .getLeasedStreams()
+      .filter((username) => !this.activeStreams.has(username) && !this.connectingStreams.has(username))
+      .sort();
+    const plan = planHandoff(true, peers, releasable);
+    this.handoffClaimNew = plan.claimNew;
+
+    if (plan.release.length > 0) {
+      logger.warn('Egress blocked by TikTok; handing offline rooms to peers', {
+        released: plan.release.length,
+        offline_leases: releasable.length,
+        healthy_peers: peers.filter((peer) => !peer.blocked).length,
+      });
+      this.metrics.recordEgressHandoff(plan.release.length);
+      // Holds first, before any await: a demand snapshot arriving mid-release
+      // must not find a released room unheld (same reasoning as rebalance).
+      for (const username of plan.release) {
+        this.rebalanceHolds.set(username, Date.now() + REBALANCE_HOLD_MS);
+      }
+      for (const username of plan.release) {
+        await this.leadershipCoordinator.release(username);
+        await this.disconnectFromStream(username);
+      }
+    }
+
+    if (Date.now() - this.lastEgressProbeAt < EGRESS_PROBE_INTERVAL_MS) return;
+    this.lastEgressProbeAt = Date.now();
+    const probe = [...demanded.keys()].find((username) => validateTikTokUsername(username).valid);
+    if (!probe) return;
+    // The result only matters to the status checker's egress tracker.
+    this.statusChecker.clearCache(probe);
+    await this.statusChecker.checkLiveStatus(probe).catch(() => undefined);
   }
 
   /**

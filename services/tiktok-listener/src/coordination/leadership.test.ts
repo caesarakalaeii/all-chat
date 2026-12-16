@@ -112,6 +112,20 @@ describe('LeadershipCoordinator.rebalance', () => {
     expect(client.released).toEqual([]);
   });
 
+  it('leaves blocked peers out of the fair share', async () => {
+    // Three pods, one of them handing its offline rooms off (egress blocked):
+    // the two healthy pods must keep what they absorbed, ceil(6/2) = 3 each,
+    // not shed back to ceil(6/3) = 2 and orphan the hand-off.
+    const client = new FakeClient(3);
+    const coord = new LeadershipCoordinator('tiktok', client as never, silentLogger);
+    await claimLeases(coord, ['a', 'b', 'c']);
+
+    await coord.rebalance(6, undefined, undefined, 1);
+    vi.advanceTimersByTime(31_000);
+    expect(await coord.rebalance(6, undefined, undefined, 1)).toEqual([]);
+    expect(coord.getLeaseCount()).toBe(3);
+  });
+
   it('keeps the alphabetically first leases, matching the Go coordinator', async () => {
     const client = new FakeClient(3);
     const coord = new LeadershipCoordinator('tiktok', client as never, silentLogger);
