@@ -2,7 +2,7 @@
 
 **Date**: 2026-11-11
 **Status**: Accepted
-**Revised**: 2026-11-15
+**Revised**: 2026-12-18
 **Deciders**: caesarakalaeii
 
 ## Context
@@ -42,7 +42,10 @@ every build as the floating `alpine:3.24` tag did.
 - **frontend**: the runtime stage is `gcr.io/distroless/nodejs26-debian13` with
   `CMD ["server.js"]`. Its build stages move from `node:26-alpine` to `node:26-trixie-slim`.
   The Next.js standalone output ships native packages (sharp) installed for the build
-  stage's libc, and a musl build would not load on the glibc runtime.
+  stage's libc, and a musl build would not load on the glibc runtime. The runner stage
+  refuses to build when the floating tag resolves to a Node 26 older than 26.15.1
+  (CVE-2026-143945, memory corruption in `JSON.parse`). The check calls
+  `/nodejs/bin/node`, because distroless has no shell and its `node` is not on `PATH`.
 - **discord-bot** becomes two stages: `npm ci --omit=dev` on `node:22-trixie-slim`, then
   `gcr.io/distroless/nodejs22-debian13` running `CMD ["src/index.js"]`. The runtime has no
   npm, so `npm start` is replaced with what that script runs.

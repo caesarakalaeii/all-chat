@@ -34,6 +34,11 @@ FROM node:26-bookworm-slim
 
 WORKDIR /app
 
+# Node 26 before 26.15.1 corrupts memory in JSON.parse on malformed input
+# (CVE-2026-143945, remote code execution). The tag floats within 26.x, so refuse
+# to build on a stale cached base.
+RUN ["node", "-e", "const [a, b, c] = process.versions.node.split('.').map(Number); if (a === 26 && (b < 15 || (b === 15 && c < 1))) { console.error('Node ' + process.version + ' is affected by CVE-2026-143945, need >= 26.15.1'); process.exit(1); }"]
+
 # Install production dependencies only
 COPY services/tiktok-listener/package*.json ./
 COPY services/tiktok-listener/vendor/ ./vendor/
