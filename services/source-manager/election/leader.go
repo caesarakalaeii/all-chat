@@ -229,7 +229,7 @@ func (m *Manager) GetLeadership(ctx context.Context, platform, streamID string) 
 func (m *Manager) GetAllLeadership(ctx context.Context) ([]*models.LeadershipStatus, error) {
 	// Scan for all leader keys
 	pattern := fmt.Sprintf("%s:*:*", LeaderKeyPrefix)
-	iter := m.client.Scan(ctx, 0, pattern, 0).Iterator()
+	iter := m.client.Scan(ctx, 0, pattern, 5000).Iterator()
 
 	statuses := make([]*models.LeadershipStatus, 0)
 

@@ -228,6 +228,14 @@ func NewManager(
 	}
 }
 
+// keyspaceScanCount is the SCAN batch size for walks over the whole Redis
+// keyspace. SCAN visits every key whatever the MATCH pattern, so the number of
+// round trips is keyspace size / COUNT. Start runs loadExistingConnections
+// before the HTTP server binds: at COUNT 100 a 309k-key keyspace took 75 s
+// from a node 25 ms away from the Redis master, and liveness killed the pod on
+// every start.
+const keyspaceScanCount = 5000
+
 // Start begins managing streams and PostgreSQL LISTEN
 func (m *Manager) Start(ctx context.Context) error {
 	m.logger.Info("Starting stream manager")
@@ -1358,7 +1366,7 @@ func (m *Manager) loadExistingConnections(ctx context.Context) error {
 	var overlayIDs []string
 
 	for {
-		keys, nextCursor, err := m.redisClient.Scan(ctx, cursor, "overlay:connected:*", 100).Result()
+		keys, nextCursor, err := m.redisClient.Scan(ctx, cursor, "overlay:connected:*", keyspaceScanCount).Result()
 		if err != nil {
 			return fmt.Errorf("failed to scan connected overlay keys: %w", err)
 		}

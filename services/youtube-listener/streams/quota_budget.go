@@ -414,7 +414,7 @@ func (qb *QuotaBudget) loadTodayDetections(ctx context.Context) error {
 	qb.currentDate = today
 
 	pattern := fmt.Sprintf("youtube:quota_budget:detections:%s:*", today)
-	iter := qb.redisClient.Scan(ctx, 0, pattern, 100).Iterator()
+	iter := qb.redisClient.Scan(ctx, 0, pattern, keyspaceScanCount).Iterator()
 
 	loadedCount := 0
 	for iter.Next(ctx) {
@@ -515,7 +515,7 @@ func (qb *QuotaBudget) periodicChannelActivityRefresh(ctx context.Context) {
 // refreshChannelActivity loads channel last live times from Redis
 func (qb *QuotaBudget) refreshChannelActivity(ctx context.Context) {
 	pattern := "youtube:quota_budget:last_live:*"
-	iter := qb.redisClient.Scan(ctx, 0, pattern, 100).Iterator()
+	iter := qb.redisClient.Scan(ctx, 0, pattern, keyspaceScanCount).Iterator()
 
 	refreshedCount := 0
 	for iter.Next(ctx) {

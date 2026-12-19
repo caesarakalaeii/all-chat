@@ -190,7 +190,7 @@ func (c *EmoteCache) SetWithUser(ctx context.Context, channel, userID string, em
 
 func (c *EmoteCache) DeletePattern(ctx context.Context, pattern string) error {
 	// Use SCAN to find all matching keys
-	iter := c.client.Scan(ctx, 0, pattern, 100).Iterator()
+	iter := c.client.Scan(ctx, 0, pattern, 5000).Iterator()
 	keysToDelete := make([]string, 0)
 
 	for iter.Next(ctx) {
