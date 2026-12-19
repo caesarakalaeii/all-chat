@@ -135,7 +135,7 @@ const reconcileInterval = 15 * time.Second
 // the same set. Uses SCAN (not KEYS) so it is safe to call on the periodic reconcile path.
 func (s *OverlayDemandSubscriber) buildDemandFromKeys(ctx context.Context) (map[string][]DemandSource, error) {
 	overlayIDs := make([]string, 0)
-	iter := s.redisClient.Scan(ctx, 0, "overlay:connected:*", 256).Iterator()
+	iter := s.redisClient.Scan(ctx, 0, "overlay:connected:*", 5000).Iterator()
 	for iter.Next(ctx) {
 		// key format: overlay:connected:{overlay_id}
 		overlayID := strings.TrimPrefix(iter.Val(), "overlay:connected:")

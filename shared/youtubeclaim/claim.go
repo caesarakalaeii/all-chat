@@ -38,8 +38,9 @@ const (
 	// hand the channel back to innertube.
 	DefaultClaimTTL = 3 * time.Minute
 
-	// claimScanCount is the COUNT hint for SCAN; channel counts are small, so one batch suffices.
-	claimScanCount = 256
+	// claimScanCount is the COUNT hint for SCAN. SCAN walks the whole keyspace whatever
+	// the MATCH pattern, so COUNT sets the number of round trips, not of matches.
+	claimScanCount = 5000
 )
 
 // ClaimKey returns the Redis key for a channel's claim. Unlike Twitch logins, YouTube channel ids

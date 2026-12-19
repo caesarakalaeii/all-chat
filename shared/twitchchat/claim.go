@@ -48,8 +48,9 @@ const (
 	// than the claim TTL so a steadily-active channel never lets its claim lapse.
 	ClaimRefreshInterval = 60 * time.Second
 
-	// claimScanCount is the COUNT hint for SCAN; channel counts are small, so one batch suffices.
-	claimScanCount = 256
+	// claimScanCount is the COUNT hint for SCAN. SCAN walks the whole keyspace whatever
+	// the MATCH pattern, so COUNT sets the number of round trips, not of matches.
+	claimScanCount = 5000
 )
 
 // ClaimKey returns the Redis key for a channel's chat-ownership claim. The login is lower-cased so
