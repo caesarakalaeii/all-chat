@@ -127,6 +127,7 @@ type eventDef struct {
 // passes the alert-processor's consumer; the public types it forwards without
 // a profile (like_aggregate, watch_streak, ...) are listed there
 // (profileLessAlertEvents), and any other type never reaches an alert overlay.
+// The one key no listener publishes is tiktok_follow: see ProfileEventType.
 var eventDefs = []eventDef{
 	{"subscription", "twitch", "{username} just subscribed!", Value{1, "months", "Tier 1"}},
 	{"resubscription", "twitch", "{username} resubscribed for {count} months!", Value{12, "months", "Tier 1 - 12 months"}},
@@ -146,6 +147,9 @@ var eventDefs = []eventDef{
 	{"gift", "tiktok", "{username} sent {amount}!", Value{1, "diamonds", "Rose (1 diamonds)"}},
 	{"share", "tiktok", "{username} shared the stream!", Value{1, "share", "Shared stream"}},
 	{"tiktok_subscription", "tiktok", "{username} just subscribed!", Value{1, "months", "Subscribed"}},
+	// Profile key only: TikTok follows stay "follow" on the wire and are mapped
+	// here by ProfileEventType.
+	{"tiktok_follow", "tiktok", "{username} just followed!", Value{1, "follow", "New follower"}},
 	{"power_up", "twitch", "{username} used {amount}!", Value{50, "bits", "On-Screen Celebration"}},
 	{"gift_received", "youtube", "{username} received a gift membership!", Value{1, "gift", "Received gift membership"}},
 	// Kick. Subscriptions, gifted subs and hosts come from its chat feed;
@@ -175,6 +179,19 @@ func EventTypes() []string {
 		out[i] = d.eventType
 	}
 	return out
+}
+
+// ProfileEventType maps an alert's platform and raw event type onto the key
+// its profile is stored under. They differ in one case: TikTok and Twitch
+// follows share the raw event type "follow" on chat:raw, and a streamer wants
+// to style them apart, so a TikTok follow resolves its profile as
+// "tiktok_follow". Mapping here rather than renaming the published event
+// leaves the event filter, tier classifier and session capture untouched.
+func ProfileEventType(platform, eventType string) string {
+	if platform == "tiktok" && eventType == "follow" {
+		return "tiktok_follow"
+	}
+	return eventType
 }
 
 // IsKnownEventType reports whether eventType can carry a profile: a real
