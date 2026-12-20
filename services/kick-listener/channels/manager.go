@@ -453,13 +453,11 @@ func (m *Manager) syncChannels() error {
 	m.subsMu.Lock()
 	defer m.subsMu.Unlock()
 
-	// ledChannelCount is the readiness target: how many channels this pod is itself
-	// responsible for subscribing to. It counts only channels with a valid chatroom
-	// ID whose leadership lease this pod holds, because:
-	//   - channels whose chatroom ID lookup failed are skipped by the loop below;
-	//   - channels led by a peer replica are that peer's job, and counting them made
-	//     every replica report not-ready forever once the coordinator split the work
-	//     (AllChatPodMostlyNotReady).
+	// Readiness target: channels with a valid chatroom ID whose leadership lease this
+	// pod holds, i.e. exactly what the loop below subscribes to. Channels with a failed
+	// chatroom ID lookup are skipped, and channels led by a peer replica are that peer's
+	// job — counting those made every replica report not-ready forever once the
+	// coordinator split the work (AllChatPodMostlyNotReady).
 	ledChannelCount := 0
 
 	// Unsubscribe from channels no longer active
@@ -568,7 +566,7 @@ func (m *Manager) syncChannels() error {
 					zap.Error(err),
 				)
 				m.releaseLeadership(slug)
-				ledChannelCount-- // lease handed back; the channel is no longer ours
+				ledChannelCount--
 				continue
 			}
 		} else {
@@ -579,7 +577,7 @@ func (m *Manager) syncChannels() error {
 					zap.Error(err),
 				)
 				m.releaseLeadership(slug)
-				ledChannelCount-- // lease handed back; the channel is no longer ours
+				ledChannelCount--
 				continue
 			}
 		}

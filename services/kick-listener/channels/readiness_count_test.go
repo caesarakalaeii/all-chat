@@ -27,34 +27,19 @@ import (
 	"go.uber.org/zap"
 )
 
-// stubWSClient records subscriptions without touching a real Pusher connection.
-// When subscribeErr is set every Subscribe call fails, modelling a pod that holds
-// leases it cannot actually serve.
+// stubWSClient stands in for a real Pusher connection. When subscribeErr is set
+// every Subscribe call fails, modelling a pod that holds leases it cannot serve.
 type stubWSClient struct {
-	subscribed   map[int]bool
 	subscribeErr error
 }
 
-func newStubWSClient() *stubWSClient {
-	return &stubWSClient{subscribed: make(map[int]bool)}
-}
-
-func (s *stubWSClient) Subscribe(chatroomID int) error {
-	if s.subscribeErr != nil {
-		return s.subscribeErr
-	}
-	s.subscribed[chatroomID] = true
-	return nil
-}
+func (s *stubWSClient) Subscribe(int) error { return s.subscribeErr }
 
 func (s *stubWSClient) SubscribeWithAuth(chatroomID int, _ string) error {
 	return s.Subscribe(chatroomID)
 }
 
-func (s *stubWSClient) Unsubscribe(chatroomID int) error {
-	delete(s.subscribed, chatroomID)
-	return nil
-}
+func (s *stubWSClient) Unsubscribe(int) error { return nil }
 
 func (s *stubWSClient) IsConnected() bool   { return true }
 func (s *stubWSClient) GetSocketID() string { return "" }
@@ -101,7 +86,7 @@ func TestSyncChannels_ExpectedCountExcludesChannelsLedByPeers(t *testing.T) {
 	)
 	defer leader.Stop()
 
-	manager := NewManager(repo, newStubWSClient(), nil, nil, leader, nil, nil, "test-pod", nil, zap.NewNop())
+	manager := NewManager(repo, &stubWSClient{}, nil, nil, leader, nil, nil, "test-pod", nil, zap.NewNop())
 	manager.demandedSourceIDs = map[string]listener.DemandedSource{
 		"source-1": {},
 		"source-2": {},
@@ -122,8 +107,7 @@ func TestSyncChannels_ExpectedCountExcludesChannelsLedByPeers(t *testing.T) {
 
 // TestSyncChannels_ExpectedCountExcludesFailedSubscriptions guards the other half of
 // the readiness contract: when the subscribe call fails the lease is handed back, so
-// the channel must leave the readiness target too. Otherwise the probe would report
-// ready while the pod serves nothing.
+// the channel must leave the readiness target too.
 func TestSyncChannels_ExpectedCountExcludesFailedSubscriptions(t *testing.T) {
 	rows := newFakeRows([][]any{
 		{"source-1", "overlay-1", "ours", "111", true},
@@ -138,9 +122,7 @@ func TestSyncChannels_ExpectedCountExcludesFailedSubscriptions(t *testing.T) {
 	)
 	defer leader.Stop()
 
-	wsClient := newStubWSClient()
-	wsClient.subscribeErr = errors.New("pusher refused the subscription")
-
+	wsClient := &stubWSClient{subscribeErr: errors.New("pusher refused the subscription")}
 	manager := NewManager(repo, wsClient, nil, nil, leader, nil, nil, "test-pod", nil, zap.NewNop())
 	manager.demandedSourceIDs = map[string]listener.DemandedSource{"source-1": {}}
 
