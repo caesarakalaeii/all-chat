@@ -79,6 +79,8 @@ export type EventType =
   | 'share'
   | 'treasure_chest'
   | 'tiktok_subscription'
+  // Profile key only (shared/alerts ProfileEventType), seen on a test alert.
+  | 'tiktok_follow'
   | 'super_fan_join'
   | 'super_fan_box'
   | 'question'

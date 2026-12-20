@@ -61,13 +61,25 @@ func buildAlertFrame(ctx context.Context, overlayID string, payload []byte, look
 		}
 	}
 
+	profileType := alerts.ProfileEventType(alert.Platform, alert.EventType)
+
 	var lookupErr error
-	if profile, known := alerts.DefaultProfile(alert.EventType); known && alert.EventType != alerts.AllEvents {
-		saved, found, err := lookup(ctx, overlayID, alert.EventType)
+	if profile, known := alerts.DefaultProfile(profileType); known && profileType != alerts.AllEvents {
+		saved, found, err := lookup(ctx, overlayID, profileType)
 		if err != nil {
 			lookupErr = fmt.Errorf("alert profile lookup: %w", err)
 		} else if found {
 			profile = saved
+		} else if profileType == "tiktok_follow" {
+			// TikTok follows used the shared "follow" profile until it was split,
+			// so a streamer who customised Follow keeps that alert on TikTok until
+			// they save a TikTok-specific one. Only an overlay with neither saved
+			// gets the built-in tiktok_follow default.
+			if fallback, ok, err := lookup(ctx, overlayID, "follow"); err != nil {
+				lookupErr = fmt.Errorf("alert profile lookup: %w", err)
+			} else if ok {
+				profile, found = fallback, true
+			}
 		}
 		base, _ := alerts.DefaultProfile(alerts.AllEvents)
 		if savedBase, baseFound, err := lookup(ctx, overlayID, alerts.AllEvents); err != nil {

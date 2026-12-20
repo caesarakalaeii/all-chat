@@ -744,6 +744,7 @@ export const overlayEditor = {
     gift: 'TikTok gift',
     share: 'TikTok share',
     tiktok_subscription: 'TikTok subscription',
+    tiktok_follow: 'TikTok follow',
     power_up: 'Power-up',
     gift_received: 'Received gift membership',
     kick_subscription: 'Kick subscription',

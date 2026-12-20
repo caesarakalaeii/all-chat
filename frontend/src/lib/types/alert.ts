@@ -38,6 +38,9 @@ export const ALERT_EVENT_TYPES = [
   'gift',
   'share',
   'tiktok_subscription',
+  // Profile key only: a TikTok follow is published as 'follow' (shared/alerts
+  // ProfileEventType maps it) so it can be styled apart from a Twitch follow.
+  'tiktok_follow',
   'power_up',
   'gift_received',
   'kick_subscription',

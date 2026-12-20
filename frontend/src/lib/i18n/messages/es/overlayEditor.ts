@@ -666,6 +666,7 @@ export const overlayEditor: LocaleNamespace<'overlayEditor'> = {
     gift: 'Regalo de TikTok',
     share: 'Compartido en TikTok',
     tiktok_subscription: 'Suscripción de TikTok',
+    tiktok_follow: 'Follow de TikTok',
     power_up: 'Power-up',
     gift_received: 'Membresía regalada recibida',
     kick_subscription: 'Suscripción de Kick',
