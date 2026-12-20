@@ -18,6 +18,7 @@ package channels
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -27,8 +28,11 @@ import (
 )
 
 // stubWSClient records subscriptions without touching a real Pusher connection.
+// When subscribeErr is set every Subscribe call fails, modelling a pod that holds
+// leases it cannot actually serve.
 type stubWSClient struct {
-	subscribed map[int]bool
+	subscribed   map[int]bool
+	subscribeErr error
 }
 
 func newStubWSClient() *stubWSClient {
@@ -36,6 +40,9 @@ func newStubWSClient() *stubWSClient {
 }
 
 func (s *stubWSClient) Subscribe(chatroomID int) error {
+	if s.subscribeErr != nil {
+		return s.subscribeErr
+	}
 	s.subscribed[chatroomID] = true
 	return nil
 }
@@ -110,5 +117,42 @@ func TestSyncChannels_ExpectedCountExcludesChannelsLedByPeers(t *testing.T) {
 
 	if got := manager.GetFilteredAssignmentCount(); got != 1 {
 		t.Fatalf("expected readiness target of 1 (peer leads the other channel), got %d", got)
+	}
+}
+
+// TestSyncChannels_ExpectedCountExcludesFailedSubscriptions guards the other half of
+// the readiness contract: when the subscribe call fails the lease is handed back, so
+// the channel must leave the readiness target too. Otherwise the probe would report
+// ready while the pod serves nothing.
+func TestSyncChannels_ExpectedCountExcludesFailedSubscriptions(t *testing.T) {
+	rows := newFakeRows([][]any{
+		{"source-1", "overlay-1", "ours", "111", true},
+	})
+	repo := &Repository{db: &mockQueryExecutor{rows: rows}, logger: zap.NewNop()}
+
+	leader := sourcemanager.NewLeadershipCoordinator(
+		"kick",
+		&stubLeadershipClient{granted: map[string]bool{"ours": true}},
+		time.Hour,
+		zap.NewNop(),
+	)
+	defer leader.Stop()
+
+	wsClient := newStubWSClient()
+	wsClient.subscribeErr = errors.New("pusher refused the subscription")
+
+	manager := NewManager(repo, wsClient, nil, nil, leader, nil, nil, "test-pod", nil, zap.NewNop())
+	manager.demandedSourceIDs = map[string]listener.DemandedSource{"source-1": {}}
+
+	if err := manager.syncChannels(); err != nil {
+		t.Fatalf("syncChannels returned error: %v", err)
+	}
+
+	if got := manager.GetSubscriptionCount(); got != 0 {
+		t.Fatalf("expected 0 subscriptions after the subscribe call failed, got %d", got)
+	}
+
+	if got := manager.GetFilteredAssignmentCount(); got != 0 {
+		t.Fatalf("expected readiness target of 0 after the lease was released, got %d", got)
 	}
 }
