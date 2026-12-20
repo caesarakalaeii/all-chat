@@ -147,8 +147,6 @@ var eventDefs = []eventDef{
 	{"gift", "tiktok", "{username} sent {amount}!", Value{1, "diamonds", "Rose (1 diamonds)"}},
 	{"share", "tiktok", "{username} shared the stream!", Value{1, "share", "Shared stream"}},
 	{"tiktok_subscription", "tiktok", "{username} just subscribed!", Value{1, "months", "Subscribed"}},
-	// Profile key only: TikTok follows stay "follow" on the wire and are mapped
-	// here by ProfileEventType.
 	{"tiktok_follow", "tiktok", "{username} just followed!", Value{1, "follow", "New follower"}},
 	{"power_up", "twitch", "{username} used {amount}!", Value{50, "bits", "On-Screen Celebration"}},
 	{"gift_received", "youtube", "{username} received a gift membership!", Value{1, "gift", "Received gift membership"}},
