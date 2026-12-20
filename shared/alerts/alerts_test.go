@@ -57,6 +57,28 @@ func TestEventTypesMatchTheNamesThePipelineEmits(t *testing.T) {
 	for _, et := range []string{"", "chat", "message_deletion", "like_aggregate", "Bits"} {
 		assert.False(t, IsKnownEventType(et), et)
 	}
+	// The one exception: no listener publishes tiktok_follow. It is the profile
+	// key ProfileEventType maps a TikTok follow onto so it can be styled apart
+	// from a Twitch one.
+	assert.True(t, IsKnownEventType("tiktok_follow"))
+}
+
+// A TikTok follow and a Twitch follow share the raw event type "follow", so
+// the profile key has to come from the platform too.
+func TestProfileEventTypeSplitsTikTokFollowsOffTheSharedFollowType(t *testing.T) {
+	for _, c := range []struct {
+		platform, eventType, want string
+	}{
+		{"tiktok", "follow", "tiktok_follow"},
+		{"twitch", "follow", "follow"},
+		{"kick", "kick_follow", "kick_follow"},
+		{"tiktok", "gift", "gift"},
+		// The dashboard's test alert already carries the profile key.
+		{"tiktok", "tiktok_follow", "tiktok_follow"},
+		{"", "follow", "follow"},
+	} {
+		assert.Equal(t, c.want, ProfileEventType(c.platform, c.eventType), c.platform+"/"+c.eventType)
+	}
 }
 
 func TestProfileValidate(t *testing.T) {
