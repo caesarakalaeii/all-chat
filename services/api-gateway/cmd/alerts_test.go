@@ -182,6 +182,79 @@ func TestBuildAlertFrame_EventTypesWithoutProfilesCarryNone(t *testing.T) {
 	assert.Contains(t, data, "alert_id")
 }
 
+// A TikTok follow is published under the raw event type "follow", the one
+// Twitch follows also use, but resolves the tiktok_follow profile so the two
+// platforms can carry different media (shared/alerts ProfileEventType).
+const tiktokFollowAlert = `{"alert_id":"a-3","overlay_id":"o-1","platform":"tiktok","event_type":"follow",
+"event_data":{"type":"follow","tier":"low","value":{"amount":1,"currency":"follow","display_text":"New follower"},"duration":5,"is_update":false},
+"user":{"id":"u-2","name":"SomeTikToker","avatar_url":""},"message":"","occurred_at":"2026-10-16T12:00:00Z"}`
+
+const twitchFollowAlert = `{"alert_id":"a-4","overlay_id":"o-1","platform":"twitch","event_type":"follow",
+"event_data":{"type":"follow","tier":"low","value":{"amount":1,"currency":"follow","display_text":"New follower"},"duration":5,"is_update":false},
+"user":{"id":"u-3","name":"SomeTwitchUser","avatar_url":""},"message":"","occurred_at":"2026-10-16T12:00:00Z"}`
+
+func TestBuildAlertFrame_ATikTokFollowUsesTheSavedTikTokFollowProfile(t *testing.T) {
+	tiktok, _ := alerts.DefaultProfile("tiktok_follow")
+	tiktok.ImageURL = "https://static.klipy.com/tiktok.gif"
+	tiktok.TextTemplate = "{username} followed on TikTok!"
+	follow, _ := alerts.DefaultProfile("follow")
+	follow.ImageURL = "https://static.klipy.com/twitch.gif"
+
+	frame, err := buildAlertFrame(context.Background(), "o-1", []byte(tiktokFollowAlert), profileLookup(follow, tiktok), frameTime)
+	require.NoError(t, err)
+	profile := resolvedProfile(t, frame)
+	assert.Equal(t, "tiktok_follow", profile.EventType)
+	assert.Equal(t, tiktok.ImageURL, profile.ImageURL)
+	assert.Equal(t, "SomeTikToker followed on TikTok!", profile.Text)
+}
+
+// A streamer who customised Follow before TikTok had its own profile keeps
+// that alert until they save a TikTok-specific one.
+func TestBuildAlertFrame_ATikTokFollowFallsBackToTheSavedFollowProfile(t *testing.T) {
+	follow, _ := alerts.DefaultProfile("follow")
+	follow.ImageURL = "https://static.klipy.com/heart.gif"
+	follow.SoundURL = "https://media.allch.at/u/follow.mp3"
+	follow.DurationMs = 7000
+	base, _ := alerts.DefaultProfile(alerts.AllEvents)
+	base.DurationMs = 9000
+
+	frame, err := buildAlertFrame(context.Background(), "o-1", []byte(tiktokFollowAlert), profileLookup(base, follow), frameTime)
+	require.NoError(t, err)
+	profile := resolvedProfile(t, frame)
+	assert.Equal(t, follow.ImageURL, profile.ImageURL)
+	assert.Equal(t, follow.SoundURL, profile.SoundURL)
+	assert.Equal(t, 7000, profile.DurationMs, "the fallback counts as saved, so it keeps its own timing")
+}
+
+func TestBuildAlertFrame_ATikTokFollowWithNothingSavedUsesTheTikTokFollowDefault(t *testing.T) {
+	frame, err := buildAlertFrame(context.Background(), "o-1", []byte(tiktokFollowAlert), noProfile, frameTime)
+	require.NoError(t, err)
+	profile := resolvedProfile(t, frame)
+	def, _ := alerts.DefaultProfile("tiktok_follow")
+	assert.Equal(t, def, profile.Profile)
+}
+
+func TestBuildAlertFrame_ATwitchFollowIgnoresTheTikTokFollowProfile(t *testing.T) {
+	tiktok, _ := alerts.DefaultProfile("tiktok_follow")
+	tiktok.ImageURL = "https://static.klipy.com/tiktok.gif"
+
+	frame, err := buildAlertFrame(context.Background(), "o-1", []byte(twitchFollowAlert), profileLookup(tiktok), frameTime)
+	require.NoError(t, err)
+	profile := resolvedProfile(t, frame)
+	assert.Equal(t, "follow", profile.EventType)
+	assert.Empty(t, profile.ImageURL)
+}
+
+func TestBuildAlertFrame_ATikTokFollowSwitchedOffDropsTheFrame(t *testing.T) {
+	off, _ := alerts.DefaultProfile("tiktok_follow")
+	off.Enabled = false
+	follow, _ := alerts.DefaultProfile("follow")
+
+	frame, err := buildAlertFrame(context.Background(), "o-1", []byte(tiktokFollowAlert), profileLookup(follow, off), frameTime)
+	require.NoError(t, err)
+	assert.Nil(t, frame, "the TikTok profile wins, switched off included")
+}
+
 func TestBuildAlertFrame_RejectsGarbage(t *testing.T) {
 	frame, err := buildAlertFrame(context.Background(), "o-1", []byte("not json"), noProfile, frameTime)
 	assert.Error(t, err)
