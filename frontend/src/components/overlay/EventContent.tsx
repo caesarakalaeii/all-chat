@@ -75,6 +75,7 @@ export function EventContent({ message }: { message: ChatMessage }) {
       case 'kick_kicks':
         return '🎁'
       case 'kick_follow':
+      case 'tiktok_follow':
         return '❤️'
       case 'bits':
         return '💎'
@@ -210,6 +211,7 @@ export function EventContent({ message }: { message: ChatMessage }) {
       case 'kick_kicks':
         return 'KICKs Gifted!'
       case 'kick_follow':
+      case 'tiktok_follow':
         return 'New Follower!'
       case 'super_fan_join':
         return 'New Super Fan!'

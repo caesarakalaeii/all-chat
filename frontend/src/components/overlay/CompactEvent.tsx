@@ -63,6 +63,7 @@ const EVENT_TITLE: Partial<Record<EventType, string>> = {
   share: 'Share',
   ad_break: 'Ad Break',
   tiktok_subscription: 'TikTok Sub',
+  tiktok_follow: 'TikTok Follow',
   super_fan_join: 'Super Fan',
   super_fan_box: 'Super Fan Chest',
   question: 'Question',
