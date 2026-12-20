@@ -61,13 +61,21 @@ func buildAlertFrame(ctx context.Context, overlayID string, payload []byte, look
 		}
 	}
 
+	// A TikTok follow is published as the shared "follow" event type but has
+	// its own profile (shared/alerts ProfileEventType).
+	profileType := alerts.ProfileEventType(alert.Platform, alert.EventType)
+
 	var lookupErr error
-	if profile, known := alerts.DefaultProfile(alert.EventType); known && alert.EventType != alerts.AllEvents {
-		saved, found, err := lookup(ctx, overlayID, alert.EventType)
+	if profile, known := alerts.DefaultProfile(profileType); known && profileType != alerts.AllEvents {
+		saved, found, err := lookup(ctx, overlayID, profileType)
 		if err != nil {
 			lookupErr = fmt.Errorf("alert profile lookup: %w", err)
 		} else if found {
 			profile = saved
+		} else if fallback, ok, err := legacyFollowProfile(ctx, overlayID, profileType, lookup); err != nil {
+			lookupErr = fmt.Errorf("alert profile lookup: %w", err)
+		} else if ok {
+			profile, found = fallback, true
 		}
 		base, _ := alerts.DefaultProfile(alerts.AllEvents)
 		if savedBase, baseFound, err := lookup(ctx, overlayID, alerts.AllEvents); err != nil {
@@ -92,4 +100,23 @@ func buildAlertFrame(ctx context.Context, overlayID string, payload []byte, look
 		return nil, err
 	}
 	return frame, lookupErr
+}
+
+// The two follow profile keys the fallback below bridges: TikTok follows
+// resolved sharedFollowProfile until tiktokFollowProfile was split off it.
+const (
+	tiktokFollowProfile = "tiktok_follow"
+	sharedFollowProfile = "follow"
+)
+
+// legacyFollowProfile is the saved "follow" profile an overlay falls back to
+// for a TikTok follow it has no tiktok_follow profile for. TikTok follows used
+// the shared "follow" profile until it was split, so a streamer who customised
+// Follow keeps that alert on TikTok until they save a TikTok-specific one.
+// Only an overlay with neither saved gets the built-in tiktok_follow default.
+func legacyFollowProfile(ctx context.Context, overlayID, profileType string, lookup alertProfileLookup) (alerts.Profile, bool, error) {
+	if profileType != tiktokFollowProfile {
+		return alerts.Profile{}, false, nil
+	}
+	return lookup(ctx, overlayID, sharedFollowProfile)
 }
