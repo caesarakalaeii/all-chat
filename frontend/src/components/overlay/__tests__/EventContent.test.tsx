@@ -162,6 +162,14 @@ describe('EventContent — Twitch chat notices (ADR-0046)', () => {
     }
   })
 
+  // tiktok_follow is the alert profile key, not a raw event type, but the
+  // dashboard's test alert carries it, so the renderer must know it is a
+  // follow rather than fall through to the unknown-type title.
+  it('renders a TikTok follow test alert as a follow', () => {
+    render(<EventContent message={eventMessage('tiktok_follow')} />)
+    expect(screen.getByText('New Follower!')).toBeInTheDocument()
+  })
+
   it('renders emotes in a notice-borne message as images, not as literal codes', () => {
     const msg = eventMessage('watch_streak', { streak_count: 4 })
     msg.message.text = 'back again Kappa'
