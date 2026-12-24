@@ -410,6 +410,51 @@ func TestEnsureSession_ResumesSessionWithinEndGrace(t *testing.T) {
 	}
 }
 
+// Regression test for the reconnect-racing-EndSession bug: a gateway pod
+// Del'd the session key while another pod's CancelGracePeriod pipeline was in
+// flight, so the pipeline recreated the hash as {state: ACTIVE} with a 24h TTL
+// and no session_id. EnsureSession then saw a non-ENDING key and returned
+// "already active" forever, so the overlay never got another session and the
+// credit roll kept serving the last completed one from the database.
+func TestEnsureSession_RepairsHashWithoutSessionID(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer client.Close()
+	ctx := context.Background()
+	pod := newPodSessionManager(client, "pod-a")
+	key := SessionKeyPrefix + "ov"
+
+	mr.HSet(key, "state", "ACTIVE")
+
+	if err := pod.EnsureSession(ctx, "ov"); err != nil {
+		t.Fatal(err)
+	}
+	if got := mr.HGet(key, "session_id"); got == "" {
+		t.Fatal("a hash without session_id must be repaired into a real session")
+	}
+	if got := mr.HGet(key, "started_at"); got == "" {
+		t.Fatal("the repaired session must carry a started_at")
+	}
+}
+
+// CancelGracePeriod used to be an unconditional pipeline, so a reconnect that
+// landed just after EndSession's Del resurrected the key with no session_id.
+// It must now leave a deleted session deleted.
+func TestCancelGracePeriod_DoesNotResurrectDeletedSession(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer client.Close()
+	ctx := context.Background()
+	pod := newPodSessionManager(client, "pod-a")
+
+	if err := pod.CancelGracePeriod(ctx, "ov"); err != nil {
+		t.Fatal(err)
+	}
+	if mr.Exists(SessionKeyPrefix + "ov") {
+		t.Fatal("cancelling the grace period on a missing key must not recreate it")
+	}
+}
+
 // A pod that dies during its end-grace window never fires the timer, so the
 // ENDING hash lingers; the next connect must not stretch that old session
 // into a new stream.
