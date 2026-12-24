@@ -276,6 +276,24 @@ const MetadataKeyPrefix = "session:leaderboard:meta:"
 // for gifts). The credit roll displays the raw total and sorts by the score.
 const RawTotalKeyPrefix = "session:leaderboard:raw:"
 
+// countEventScript bumps the session's event_count and last_event_at, but only
+// if the hash still holds a session_id. As plain pipeline commands these two
+// writes recreated a session hash that the gateway's EndSession had just
+// deleted, leaving a key with no session_id and no TTL at all. The gateway then
+// read that key as an active session and never started another one for the
+// overlay, so the credit roll served the last completed session forever.
+//
+// Returns 1 when it counted the event and 0 when the session was gone. A
+// vanished session is normal (the stream ended mid-flight), not an error.
+var countEventScript = redis.NewScript(`
+if redis.call("HEXISTS", KEYS[1], "session_id") == 0 then
+  return 0
+end
+redis.call("HINCRBY", KEYS[1], "event_count", 1)
+redis.call("HSET", KEYS[1], "last_event_at", ARGV[1])
+return 1
+`)
+
 // storeEvent stores event in appropriate Redis leaderboard
 func (ec *EventCapture) storeEvent(ctx context.Context, sessionID string, msg *models.UnifiedChatMessage) error {
 	pipe := ec.redis.Pipeline()
@@ -341,11 +359,6 @@ func (ec *EventCapture) storeEvent(ctx context.Context, sessionID string, msg *m
 	pipe.HSet(ctx, metadataKey, memberKey, string(metaJSON))
 	pipe.Expire(ctx, metadataKey, LeaderboardTTL)
 
-	// Increment session counters
-	sessionKey := SessionKeyPrefix + msg.OverlayID
-	pipe.HIncrBy(ctx, sessionKey, "event_count", 1)
-	pipe.HSet(ctx, sessionKey, "last_event_at", msg.Timestamp.Format(time.RFC3339))
-
 	// For complex events (raids, mystery gifts), store full event details
 	if msg.Event.Type == "raid" || msg.Event.Type == "mystery_gift" {
 		eventKey := fmt.Sprintf("%s%s:%s", EventKeyPrefix, sessionID, msg.ID)
@@ -359,6 +372,15 @@ func (ec *EventCapture) storeEvent(ctx context.Context, sessionID string, msg *m
 	_, err = pipe.Exec(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to store event: %w", err)
+	}
+
+	// Session counters are written outside the pipeline, under a guard: see
+	// countEventScript.
+	sessionKey := SessionKeyPrefix + msg.OverlayID
+	if err := countEventScript.Run(
+		ctx, ec.redis, []string{sessionKey}, msg.Timestamp.Format(time.RFC3339),
+	).Err(); err != nil {
+		return fmt.Errorf("failed to count event on session: %w", err)
 	}
 
 	ec.logger.Debug("Captured event for session",
