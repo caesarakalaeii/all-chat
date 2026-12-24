@@ -217,6 +217,26 @@ func TestStoreEvent_SessionCounterIncremented(t *testing.T) {
 	assert.Equal(t, "2", count)
 }
 
+// Regression test for the session hash being resurrected without a session_id:
+// storeEvent's counter writes went through an unguarded pipeline, so an event
+// whose pipeline landed just after the gateway's EndSession Del recreated
+// session:active:{overlay} as a hash with only event_count and last_event_at —
+// and with no TTL at all. EnsureSession then read that key as an active
+// session forever. storeEvent is called directly here because CaptureIfActive
+// short-circuits on the missing state field, which is exactly the window the
+// race slips through.
+func TestStoreEvent_DoesNotRecreateEndedSessionHash(t *testing.T) {
+	ec, mr := setupTestCapture(t)
+	ctx := context.Background()
+	overlayID := "overlay-ended"
+
+	msg := makeSubEvent(overlayID, "user-1", "Alice", "", 4.99)
+	require.NoError(t, ec.storeEvent(ctx, "session-ended", msg))
+
+	assert.False(t, mr.Exists(SessionKeyPrefix+overlayID),
+		"an event must not recreate the session hash of an ended session")
+}
+
 // makeEvent is a generic event message builder; scores and categories are
 // asserted per test below.
 func makeEvent(eventType string, value *models.EventValue, metadata map[string]interface{}) *models.UnifiedChatMessage {
