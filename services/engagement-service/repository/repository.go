@@ -26,6 +26,7 @@ import (
 	"fmt"
 
 	"github.com/caesar/all-chat/services/engagement-service/models"
+	"github.com/caesar/all-chat/shared/retention"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -44,6 +45,7 @@ var (
 	ErrConflict            = errors.New("conflict: an active engagement already exists")
 	ErrWrongState          = errors.New("wrong state for this transition")
 	ErrAlreadyWagered      = errors.New("viewer already wagered on this prediction")
+	ErrRetentionExcluded   = errors.New("viewer is excluded from retention")
 	ErrNativeNoPoints      = errors.New("twitch-native engagements do not use all-chat points")
 )
 
@@ -58,11 +60,15 @@ type dbtx interface {
 
 // Repository runs the engagement service's queries over a pgx pool.
 type Repository struct {
-	db *pgxpool.Pool
+	db         *pgxpool.Pool
+	exclusions *retention.Exclusions
 }
 
 // New creates a Repository over the given pool.
 func New(db *pgxpool.Pool) *Repository { return &Repository{db: db} }
+
+// SetExclusions wires the accounts that must not be recorded (ADR-0096).
+func (r *Repository) SetExclusions(e *retention.Exclusions) { r.exclusions = e }
 
 // Pool exposes the underlying pool for health checks.
 func (r *Repository) Pool() *pgxpool.Pool { return r.db }
@@ -249,7 +255,14 @@ func (r *Repository) SourceChannelsForOverlay(ctx context.Context, overlayID uui
 // services). The create runs in ONE transaction: on a concurrent create the loser's
 // UNIQUE(platform, platform_user_id) insert affects 0 rows, so it rolls its viewers
 // row back (no orphan accumulation) and re-reads the winner.
+//
+// An account that objected to being recorded (ADR-0096) gets ErrRetentionExcluded,
+// even if it has a viewer record from signing in: only chat activity resolves viewers
+// here, so refusing here keeps chat from adding votes, predictions or points.
 func (r *Repository) GetOrCreateViewerByPlatform(ctx context.Context, platform, platformUserID string) (uuid.UUID, error) {
+	if r.exclusions.ExcludesEngagement(platform, platformUserID) {
+		return uuid.Nil, ErrRetentionExcluded
+	}
 	var viewerID uuid.UUID
 	err := r.db.QueryRow(ctx,
 		`SELECT viewer_id FROM viewer_platform_identities WHERE platform = $1 AND platform_user_id = $2`,

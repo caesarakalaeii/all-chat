@@ -86,7 +86,7 @@ export const legal = {
   // heading, paragraph, list item and legal basis, and nothing reworded.
   privacy: {
     title: 'Privacy Policy (Datenschutzerklärung)',
-    lastUpdated: 'November 15, 2026',
+    lastUpdated: 'December 24, 2026',
     // Every DSGVO article reference carries a U+00A0 from an &nbsp; entity.
     // It is part of the rendered text, so it stays escaped here to be
     // visible to a reviewer.
@@ -447,6 +447,9 @@ export const legal = {
     retentionBans:
       '{label} the platform IDs of banned accounts are kept with no deletion period, also after an unban or after the account is deleted, so that a ban cannot be evaded by signing up again',
     retentionBansLabel: 'Bans:',
+    retentionExclusions:
+      '{label} the platform and platform user ID of an account that objected to being recorded (Section\u00A07) are kept until its owner withdraws the objection, because we need them to honour it',
+    retentionExclusionsLabel: 'Objections:',
     retentionLogs: '{label} logs and traces for 7 days, metrics for 15 days',
     retentionLogsLabel: 'Usage logs:',
     retentionCaches:
@@ -487,7 +490,7 @@ export const legal = {
     rightsContact:
       'Contact us at {email} or use the Settings page. You also have the right to lodge a complaint with your supervisory authority (Aufsichtsbehörde).',
     rightsChatters:
-      'If you wrote in a channel that uses All-Chat but have never used All-Chat yourself, you can exercise these rights by contacting us with your platform and username.',
+      'If you wrote in a channel that uses All-Chat but have never used All-Chat yourself, you can exercise these rights by contacting us with your platform and username. If you object to being recorded, we can exclude your account: your chat and alerts still appear live in overlays and pass through the short-lived queues described in Section\u00A02.2, but we then no longer add you to the alert log, the list-overlay leaderboards or the credit-roll session boards, and, unless you want to keep them, your chat activity no longer creates votes, predictions or points.',
     noProfiling:
       'We do not use automated decision-making or profiling within the meaning of Art.\u00A022 DSGVO.',
     youtubeRevoke:

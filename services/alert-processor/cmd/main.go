@@ -42,6 +42,7 @@ import (
 	"github.com/caesar/all-chat/shared/database"
 	"github.com/caesar/all-chat/shared/logger"
 	"github.com/caesar/all-chat/shared/middleware"
+	"github.com/caesar/all-chat/shared/retention"
 	"github.com/caesar/all-chat/shared/tracing"
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -117,6 +118,11 @@ func main() {
 	// follower/subscriber polls of connected goal overlays.
 	bgCtx, stopBackground := context.WithCancel(context.Background())
 	defer stopBackground()
+	exclusions, err := retention.Start(bgCtx, dbPool, log)
+	if err != nil {
+		log.Fatal("Failed to load retention exclusions", zap.Error(err))
+	}
+	pipeline.SetExclusions(exclusions)
 	listPush := listpush.New(redisClient, alertPublisher, 2*time.Second, log)
 	pipeline.SetListNotifier(listPush)
 	go listPush.Run(bgCtx)

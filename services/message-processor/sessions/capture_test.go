@@ -25,6 +25,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/caesar/all-chat/services/message-processor/models"
+	"github.com/caesar/all-chat/shared/retention"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -416,4 +417,18 @@ func mpEventValue(amount int) models.EventValue {
 func mpEventValuePtr(amount int) *models.EventValue {
 	v := mpEventValue(amount)
 	return &v
+}
+
+// An account that objected to being recorded (ADR-0096) must not reach any session key.
+func TestCaptureIfActive_SkipsExcludedAccount(t *testing.T) {
+	ec, mr := setupTestCapture(t)
+	ec.SetExclusions(retention.NewStatic(map[[2]string]bool{{"twitch", "excluded"}: true}))
+	makeActiveSession(t, mr, "ov", "sess")
+	before := mr.Keys()
+
+	require.NoError(t, ec.CaptureIfActive(context.Background(), makeSubEvent("ov", "excluded", "Excluded", "", 1)))
+	assert.Equal(t, before, mr.Keys())
+
+	require.NoError(t, ec.CaptureIfActive(context.Background(), makeSubEvent("ov", "other", "Other", "", 1)))
+	assert.True(t, mr.Exists(LeaderboardKeyPrefix+"sess:subs"))
 }

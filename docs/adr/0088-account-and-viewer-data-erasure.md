@@ -2,6 +2,7 @@
 
 **Date**: 2026-11-02
 **Status**: Accepted
+**Revised**: 2026-12-24 (points at ADR-0096 for objections to future recording)
 **Deciders**: caesarakalaeii
 
 ## Context
@@ -82,7 +83,8 @@ written before the presigned URL is handed out.
   `MEDIA_PRESIGN_EXPIRY` (5 min) and its upload is swept next.
 - Each replica lists the whole bucket per interval (an advisory lock is the upgrade if
   listing gets expensive). Chatting again after viewer erasure creates a new viewer row,
-  new processing rather than a failed erasure; a session ban is lifted with the session,
+  new processing rather than a failed erasure (someone who objects to that is excluded,
+  ADR-0096); a session ban is lifted with the session,
   as logout already did; and a sender deleting their account removes the share
   relationship and the recipient's source silently.
 

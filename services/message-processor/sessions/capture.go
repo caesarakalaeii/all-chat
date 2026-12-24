@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/caesar/all-chat/services/message-processor/models"
+	"github.com/caesar/all-chat/shared/retention"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 )
@@ -43,8 +44,9 @@ const (
 
 // EventCapture handles capturing events for active sessions
 type EventCapture struct {
-	redis  *redis.Client
-	logger *zap.Logger
+	redis      *redis.Client
+	logger     *zap.Logger
+	exclusions *retention.Exclusions
 }
 
 // NewEventCapture creates a new event capture handler
@@ -53,6 +55,11 @@ func NewEventCapture(redis *redis.Client, logger *zap.Logger) *EventCapture {
 		redis:  redis,
 		logger: logger,
 	}
+}
+
+// SetExclusions wires the accounts that must not be recorded (ADR-0096).
+func (ec *EventCapture) SetExclusions(e *retention.Exclusions) {
+	ec.exclusions = e
 }
 
 // CaptureIfActive captures event if session is active for this overlay
@@ -64,6 +71,10 @@ func (ec *EventCapture) CaptureIfActive(ctx context.Context, msg *models.Unified
 
 	// Check if event should be captured (type allow-list plus per-message gate)
 	if !ec.shouldCaptureEvent(msg) || !ec.gate(msg) {
+		return nil
+	}
+
+	if ec.exclusions.ExcludesHistory(msg.Platform, msg.User.ID) {
 		return nil
 	}
 

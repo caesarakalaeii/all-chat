@@ -490,6 +490,10 @@ export default function PrivacyPolicyPage() {
           )}
           {labelledRow('legal.privacy.retentionAdminLog', 'legal.privacy.retentionAdminLogLabel')}
           {labelledRow('legal.privacy.retentionBans', 'legal.privacy.retentionBansLabel')}
+          {labelledRow(
+            'legal.privacy.retentionExclusions',
+            'legal.privacy.retentionExclusionsLabel'
+          )}
           {labelledRow('legal.privacy.retentionLogs', 'legal.privacy.retentionLogsLabel')}
           {labelledRow('legal.privacy.retentionCaches', 'legal.privacy.retentionCachesLabel')}
           {labelledRow('legal.privacy.retentionQuotaLogs', 'legal.privacy.retentionQuotaLogsLabel')}
