@@ -67,11 +67,10 @@ func parseSessionTime(timeStr string, fieldName string) (time.Time, error) {
 	return parsed, nil
 }
 
-// withinGrace reports whether an ENDING session's ending_at (as read from the
-// hash, hence the empty interface) is recent enough for a reconnect to resume
-// it. An unreadable ending_at counts as within grace: the alternative is
-// ending a session that may still be live, and a stretched session is the
-// lesser error of the two.
+// withinGrace reports whether an ENDING session's ending_at is recent enough
+// for a reconnect to resume it. An unreadable ending_at counts as within
+// grace: the alternative is ending a session that may still be live, and a
+// stretched session is the lesser error of the two.
 func withinGrace(endingAt any, gracePeriod time.Duration) bool {
 	s, ok := endingAt.(string)
 	if !ok {
@@ -212,12 +211,10 @@ func (sm *SessionManager) EnsureSession(ctx context.Context, overlayID string) e
 		switch {
 		case sessionID == "":
 			// A hash with no session_id is debris from a reconnect that raced
-			// EndSession's Del (see CancelGracePeriod and the message-processor
-			// capture script). Left alone it blocks this overlay forever: the
-			// branch below would read it as an active session, nothing ever
-			// ends it, and the heartbeat keeps renewing its TTL. Drop it and
-			// fall through to the claim path, which repairs stuck production
-			// keys on the next connect.
+			// EndSession's Del (see reactivateSessionScript and the
+			// message-processor capture script). Left alone it blocks this
+			// overlay forever: the branch below reads it as an active session,
+			// nothing ever ends it, and the heartbeat keeps renewing its TTL.
 			sm.logger.Warn("Repairing session hash without session_id",
 				zap.String("overlay_id", overlayID),
 			)
@@ -232,8 +229,7 @@ func (sm *SessionManager) EnsureSession(ctx context.Context, overlayID string) e
 				return err
 			}
 			// EndSession deleted the key between the read above and the
-			// script, so there is no session left to resume: fall through
-			// to creating one.
+			// script: fall through and create a session.
 		default:
 			// The grace period elapsed without its timer firing, because the
 			// pod that started it died. A reconnect this late must start a new
@@ -367,8 +363,7 @@ func (sm *SessionManager) StartGracePeriod(ctx context.Context, overlayID string
 // still holds a session_id. As a plain pipeline the three writes recreated a
 // key that EndSession had just deleted on another pod, leaving {state: ACTIVE}
 // with a 24h TTL and no session_id — a hash that blocks every later session for
-// the overlay. A script rather than WATCH/MULTI because miniredis runs EVAL the
-// same way the server does and it needs no retry loop.
+// the overlay.
 //
 // Returns 1 when it reactivated, 0 when the session was gone.
 var reactivateSessionScript = redis.NewScript(`
@@ -400,8 +395,6 @@ func (sm *SessionManager) cancelGracePeriod(ctx context.Context, overlayID strin
 		return false, fmt.Errorf("failed to update session state to ACTIVE: %w", err)
 	}
 	if !reactivated {
-		// EndSession won the race and deleted the key. Recreating it here
-		// would leave a hash with no session_id that blocks the overlay.
 		sm.logger.Info("Session ended before the reconnect could resume it",
 			zap.String("overlay_id", overlayID),
 		)

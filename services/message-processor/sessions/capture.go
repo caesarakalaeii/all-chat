@@ -283,8 +283,7 @@ const RawTotalKeyPrefix = "session:leaderboard:raw:"
 // read that key as an active session and never started another one for the
 // overlay, so the credit roll served the last completed session forever.
 //
-// Returns 1 when it counted the event and 0 when the session was gone. A
-// vanished session is normal (the stream ended mid-flight), not an error.
+// A vanished session is normal (the stream ended mid-flight), not an error.
 var countEventScript = redis.NewScript(`
 if redis.call("HEXISTS", KEYS[1], "session_id") == 0 then
   return 0
@@ -374,8 +373,6 @@ func (ec *EventCapture) storeEvent(ctx context.Context, sessionID string, msg *m
 		return fmt.Errorf("failed to store event: %w", err)
 	}
 
-	// Session counters are written outside the pipeline, under a guard: see
-	// countEventScript.
 	sessionKey := SessionKeyPrefix + msg.OverlayID
 	if err := countEventScript.Run(
 		ctx, ec.redis, []string{sessionKey}, msg.Timestamp.Format(time.RFC3339),
