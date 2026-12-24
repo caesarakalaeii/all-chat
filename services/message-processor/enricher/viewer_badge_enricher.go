@@ -194,7 +194,9 @@ func (e *ViewerBadgeEnricher) Enrich(ctx context.Context, msg *models.UnifiedCha
 	if scanErr := row.Scan(&viewerID, &nameColor, &nameGradientBytes, &avatarFrameURL, &avatarFlairURL, &isAdmin, &isPremium, &twitchUsername); scanErr != nil {
 		if scanErr == pgx.ErrNoRows {
 			// Viewer not in All-Chat — cache null sentinel
-			e.redis.Set(ctx, cacheKey, viewerNullSentinel, ViewerIdentityCacheTTL)
+			if !msg.User.NoStore {
+				e.redis.Set(ctx, cacheKey, viewerNullSentinel, ViewerIdentityCacheTTL)
+			}
 			return nil
 		}
 		e.logger.Warn("ViewerBadgeEnricher: DB query failed",
@@ -220,7 +222,7 @@ func (e *ViewerBadgeEnricher) Enrich(ctx context.Context, msg *models.UnifiedCha
 		IsPremium:      isPremium,      // Phase 31
 		TwitchUsername: twitchUsername, // Phase 9: for cross-platform pronoun lookup
 	}
-	if jsonBytes, jsonErr := json.Marshal(identity); jsonErr == nil {
+	if jsonBytes, jsonErr := json.Marshal(identity); jsonErr == nil && !msg.User.NoStore {
 		e.redis.Set(ctx, cacheKey, string(jsonBytes), ViewerIdentityCacheTTL)
 	}
 

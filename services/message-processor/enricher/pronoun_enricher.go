@@ -160,7 +160,7 @@ func (e *PronounEnricher) fetchPronounsMap(ctx context.Context) map[string]alejo
 // chatter's Twitch login to a third party, so when the overlay does not display
 // pronouns nothing is looked up, sent or cached (data minimisation).
 func (e *PronounEnricher) Enrich(ctx context.Context, msg *models.UnifiedChatMessage, overlayShowsPronouns bool) error {
-	if !overlayShowsPronouns {
+	if !overlayShowsPronouns || msg.User.NoStore {
 		return nil
 	}
 	// Twitch messages carry their own username; a non-Twitch message uses the

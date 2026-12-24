@@ -143,6 +143,9 @@ func (e *AvatarEnricher) Enrich(ctx context.Context, msg *models.UnifiedChatMess
 
 func (e *AvatarEnricher) enrichTwitch(ctx context.Context, msg *models.UnifiedChatMessage) error {
 	e.enrichSharedChatOrigin(ctx, msg)
+	if msg.User.NoStore {
+		return nil
+	}
 
 	// Check if already has avatar
 	if msg.User.AvatarURL != "" && msg.User.AvatarURL != twitchDefaultAvatarURL {
@@ -241,7 +244,7 @@ func (e *AvatarEnricher) lookupTwitchProfileCached(ctx context.Context, userID s
 }
 
 func (e *AvatarEnricher) enrichTikTok(ctx context.Context, msg *models.UnifiedChatMessage) error {
-	if msg.User.AvatarURL == "" {
+	if msg.User.AvatarURL == "" || msg.User.NoStore {
 		return nil
 	}
 

@@ -38,7 +38,9 @@ the message-processor's pending entries (ADR-0002 consumer-group pattern).
 - **Alert routing**: direct `overlay_chat_sources` UNION `share_requests`
   fan-out (an accepted share to the recipient overlay's owner), filtered to
   alert-capable overlay types
-- **History**: every routed alert is persisted to `alert_events`, idempotent on
+- **Exclusions**: alerts of an account in `retention_exclusions` play and count towards
+  goals, but are neither persisted nor ranked (ADR-0096)
+- **History**: every other routed alert is persisted to `alert_events`, idempotent on
   `alert_id`
 - **Leaderboards**: `list` overlays get Redis sorted sets of summed
   amount-bearing events (bits, gifts, super chats) with a 30-day rolling TTL,

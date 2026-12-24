@@ -181,7 +181,7 @@ describe('impressum fallback copy', () => {
 describe('privacy policy copy', () => {
   it('keeps every privacy policy string whole', () => {
     expect(t('legal.privacy.title')).toBe('Privacy Policy (Datenschutzerklärung)')
-    expect(t('legal.privacy.lastUpdated')).toBe('November 15, 2026')
+    expect(t('legal.privacy.lastUpdated')).toBe('December 24, 2026')
     expect(t('legal.privacy.controllerHeading')).toBe(
       '1. Controller (Verantwortlicher, Art.\u00A04 Nr.\u00A07 DSGVO)'
     )
@@ -692,6 +692,10 @@ describe('privacy policy copy', () => {
       '{label} the platform IDs of banned accounts are kept with no deletion period, also after an unban or after the account is deleted, so that a ban cannot be evaded by signing up again'
     )
     expect(t('legal.privacy.retentionBansLabel')).toBe('Bans:')
+    expect(t('legal.privacy.retentionExclusions')).toBe(
+      '{label} the platform and platform user ID of an account that objected to being recorded (Section\u00A07) are kept until its owner withdraws the objection, because we need them to honour it'
+    )
+    expect(t('legal.privacy.retentionExclusionsLabel')).toBe('Objections:')
     expect(t('legal.privacy.retentionLogs')).toBe(
       '{label} logs and traces for 7 days, metrics for 15 days'
     )
@@ -747,7 +751,7 @@ describe('privacy policy copy', () => {
       'Contact us at {email} or use the Settings page. You also have the right to lodge a complaint with your supervisory authority (Aufsichtsbehörde).'
     )
     expect(t('legal.privacy.rightsChatters')).toBe(
-      'If you wrote in a channel that uses All-Chat but have never used All-Chat yourself, you can exercise these rights by contacting us with your platform and username.'
+      'If you wrote in a channel that uses All-Chat but have never used All-Chat yourself, you can exercise these rights by contacting us with your platform and username. If you object to being recorded, we can exclude your account: your chat and alerts still appear live in overlays and pass through the short-lived queues described in Section\u00A02.2, but we then no longer add you to the alert log, the list-overlay leaderboards or the credit-roll session boards, no longer look up or cache your avatar, pronouns or personal emotes, and, unless you want to keep them, your chat activity no longer creates votes, predictions or points.'
     )
     expect(t('legal.privacy.noProfiling')).toBe(
       'We do not use automated decision-making or profiling within the meaning of Art.\u00A022 DSGVO.'

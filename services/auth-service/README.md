@@ -851,6 +851,7 @@ in caesar-deployment (`apps/workloads/all-chat/`):
   | `viewer_message_history` | `created_at` more than 1 hour ago |
   | `youtube_quota_audit_log` | `timestamp` more than 30 days ago |
   | `alert_events` | `created_at` more than 30 days ago |
+  | `alert_events` | sender listed in `retention_exclusions`, at any age (ADR-0096) |
   | `moderation_actions` | `created_at` more than 90 days ago |
   | `device_link_requests` | expired more than 1 hour ago and never minted a device token |
   | `tiktok_oauth_tokens` | `expiry` more than 7 days ago (legacy table, nothing refreshes it) |

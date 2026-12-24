@@ -28,7 +28,7 @@ Documentation conventions (no point-in-time docs, update docs in the same change
 ## Operating
 
 - [troubleshooting/decision-tree.md](./troubleshooting/decision-tree.md): triage, links to the specific guides
-- [runbooks/](./runbooks/): Redis outage, YouTube quota, gateway scaling, service fixes, DB password and secret rotation, platform listener rollout
+- [runbooks/](./runbooks/): Redis outage, YouTube quota, gateway scaling, service fixes, DB password and secret rotation, platform listener rollout, privacy requests from chatters
 - [testing/chaos-testing-phase5.md](./testing/chaos-testing-phase5.md): chaos scenarios
 - [security/](./security/): audit report, accepted residuals, cookie auth design
 - [guides/GOOGLE_OAUTH_VERIFICATION.md](./guides/GOOGLE_OAUTH_VERIFICATION.md): Google OAuth app verification checklist

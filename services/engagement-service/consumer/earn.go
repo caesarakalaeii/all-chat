@@ -19,6 +19,7 @@ package consumer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/caesar/all-chat/services/engagement-service/engine"
@@ -101,6 +102,9 @@ func (e *EarnConsumer) handleEvent(ctx context.Context, payload []byte) {
 		return
 	}
 	viewerID, err := e.repo.GetOrCreateViewerByPlatform(ctx, msg.Platform, msg.User.ID)
+	if errors.Is(err, repository.ErrRetentionExcluded) {
+		return
+	}
 	if err != nil {
 		e.log.Warn("resolve viewer for earn event", zap.Error(err))
 		return
