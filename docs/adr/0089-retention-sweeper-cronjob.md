@@ -2,7 +2,7 @@
 
 **Date**: 2026-11-02
 **Status**: Accepted
-**Revised**: 2026-11-03 (brought in line with the current implementation; backups keep deleted rows for up to about 60 days)
+**Revised**: 2026-12-24 (also deletes alerts of excluded accounts, ADR-0096)
 **Deciders**: caesarakalaeii
 
 ## Context
@@ -51,7 +51,7 @@ with `concurrencyPolicy: Forbid` and `backoffLimit: 0`, so the next scheduled ru
 retry and a cut-short run keeps committed batches.
 
 Rules: `viewer_message_history` after 1 hour; `youtube_quota_audit_log` and `alert_
-events` after 30 days; `moderation_actions` after 90 days; `device_link_requests` one
+events` after 30 days, or at once for an account in `retention_exclusions` (ADR-0096); `moderation_actions` after 90 days; `device_link_requests` one
 hour after expiry when no device token was minted. OAuth credentials: only provably dead
 rows are swept, 7 days after death: `tiktok_oauth_tokens` (legacy, no code touches it),
 `kick_oauth_tokens` with NULL `kick_user_id` (legacy listener rows), and

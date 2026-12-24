@@ -31,6 +31,7 @@ import (
 	"github.com/caesar/all-chat/services/alert-processor/repository"
 	mpmodels "github.com/caesar/all-chat/services/message-processor/models"
 	"github.com/caesar/all-chat/shared/alerts"
+	"github.com/caesar/all-chat/shared/retention"
 	"go.uber.org/zap"
 )
 
@@ -54,6 +55,7 @@ type Processor struct {
 	publisher   *publisher.Publisher
 	leaderboard *leaderboard.Client
 	lists       ListNotifier // nil: no list_update pushes
+	exclusions  *retention.Exclusions
 	log         *zap.Logger
 }
 
@@ -83,6 +85,11 @@ func (p *Processor) SetListNotifier(n ListNotifier) {
 	p.lists = n
 }
 
+// SetExclusions wires the accounts that must not be recorded (ADR-0096).
+func (p *Processor) SetExclusions(e *retention.Exclusions) {
+	p.exclusions = e
+}
+
 func (p *Processor) Handle(ctx context.Context, raw *mpmodels.RawChatMessage) error {
 	info, user, err := normalizer.Normalize(raw)
 	if err != nil {
@@ -100,6 +107,10 @@ func (p *Processor) Handle(ctx context.Context, raw *mpmodels.RawChatMessage) er
 		return fmt.Errorf("route %s/%s event: %w", raw.Platform, raw.EventType, err)
 	}
 
+	// An excluded sender's alert still plays and still advances a goal, which holds
+	// only a total. Nothing that names them is stored.
+	excluded := p.exclusions.ExcludesHistory(raw.Platform, user.ID)
+
 	for _, overlay := range overlays {
 		alert := &models.Alert{
 			AlertID:    models.NewAlertID(raw.Platform, raw.ChannelID, raw.MessageID, overlay.OverlayID),
@@ -113,10 +124,12 @@ func (p *Processor) Handle(ctx context.Context, raw *mpmodels.RawChatMessage) er
 		}
 		metrics.RecordRouted(raw.Platform, raw.EventType)
 
-		if err := p.store.InsertAlertEvent(ctx, alert); err != nil {
-			return fmt.Errorf("persist alert %s: %w", alert.AlertID, err)
+		if !excluded {
+			if err := p.store.InsertAlertEvent(ctx, alert); err != nil {
+				return fmt.Errorf("persist alert %s: %w", alert.AlertID, err)
+			}
+			metrics.RecordPersisted(raw.Platform, raw.EventType)
 		}
-		metrics.RecordPersisted(raw.Platform, raw.EventType)
 
 		if err := p.publisher.Publish(ctx, alert); err != nil {
 			metrics.RecordPublishError(raw.Platform, raw.EventType)
@@ -125,6 +138,9 @@ func (p *Processor) Handle(ctx context.Context, raw *mpmodels.RawChatMessage) er
 
 		switch overlay.OverlayType {
 		case "list":
+			if excluded {
+				continue
+			}
 			if err := p.recordLeaderboardAmount(ctx, alert); err != nil {
 				return err
 			}

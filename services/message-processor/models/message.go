@@ -108,6 +108,9 @@ type UserInfo struct {
 	AvatarFrameURL string  `json:"avatar_frame_url,omitempty"` // Phase 30: URL of selected avatar frame
 	AvatarFlairURL string  `json:"avatar_flair_url,omitempty"` // Phase 30: URL of selected avatar flair
 	Pronouns       string  `json:"pronouns,omitempty"`          // Phase 9: display text e.g. "she/her"
+	// NoStore marks a chatter who objected to being recorded (ADR-0096): enrichers
+	// must not cache anything about them.
+	NoStore        bool    `json:"-"`
 	TwitchUsername string  `json:"-"`                           // Phase 9: INTERNAL for cross-platform pronoun lookup; never serialized
 }
 

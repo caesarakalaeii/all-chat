@@ -29,6 +29,7 @@ import (
 	"github.com/caesar/all-chat/services/alert-processor/repository"
 	mpmodels "github.com/caesar/all-chat/services/message-processor/models"
 	"github.com/caesar/all-chat/shared/alerts"
+	"github.com/caesar/all-chat/shared/retention"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -476,4 +477,45 @@ func TestHandle_PolledGoalIgnoresEvents(t *testing.T) {
 	mr, _, p := newHarness(t, store)
 	require.NoError(t, p.Handle(context.Background(), bitsEvent()))
 	assert.False(t, mr.Exists(alerts.GoalKey("overlay-g", "followers")))
+}
+
+// TestHandle_ExcludedSenderPlaysButIsNotRecorded: an account that objected to being
+// recorded (ADR-0096) still triggers the live alert and still advances a goal, but
+// leaves no alert_events row, no leaderboard entry and no list push. Another platform's
+// account with the same id is unaffected.
+func TestHandle_ExcludedSenderPlaysButIsNotRecorded(t *testing.T) {
+	overlays := []repository.AlertOverlay{
+		{OverlayID: "overlay-list", OverlayType: "list"},
+		{OverlayID: "overlay-goal", OverlayType: "goal"},
+	}
+	for _, tc := range []struct {
+		platform     string
+		wantRecorded bool
+	}{{"twitch", false}, {"kick", true}} {
+		t.Run("excluded on "+tc.platform, func(t *testing.T) {
+			store := &fakeStore{overlays: overlays, goal: &alerts.GoalConfig{Metric: "bits", Target: 500}}
+			mr, rdb, p := newHarness(t, store)
+			lists := &fakeNotifier{}
+			p.SetListNotifier(lists)
+			p.SetExclusions(retention.NewStatic(map[[2]string]bool{{tc.platform, "u1"}: true}))
+			got := collectAlerts(t, rdb, []string{"overlay-list", "overlay-goal"})
+
+			require.NoError(t, p.Handle(context.Background(), bitsEvent()))
+
+			for range overlays {
+				select {
+				case <-got:
+				case <-time.After(2 * time.Second):
+					t.Fatal("the live alert must still play")
+				}
+			}
+			total, err := mr.Get(alerts.GoalKey("overlay-goal", "bits"))
+			require.NoError(t, err)
+			require.Equal(t, "100", total)
+			require.Equal(t, tc.wantRecorded, len(store.inserts) > 0)
+			require.Equal(t, tc.wantRecorded, mr.Exists(leaderboard.Key("overlay-list", "bits")))
+			require.Equal(t, tc.wantRecorded, mr.Exists(alerts.LeaderboardNamesKey("overlay-list", "bits")))
+			require.Equal(t, tc.wantRecorded, len(lists.marked) > 0)
+		})
+	}
 }

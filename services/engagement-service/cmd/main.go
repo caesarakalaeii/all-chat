@@ -39,6 +39,7 @@ import (
 	"github.com/caesar/all-chat/shared/logger"
 	"github.com/caesar/all-chat/shared/middleware"
 	"github.com/caesar/all-chat/shared/ratelimit"
+	"github.com/caesar/all-chat/shared/retention"
 
 	"github.com/caesar/all-chat/services/engagement-service/announcer"
 	"github.com/caesar/all-chat/services/engagement-service/consumer"
@@ -143,6 +144,12 @@ func main() {
 	// stopped on shutdown before the HTTP server drains.
 	bgCtx, cancelBg := context.WithCancel(context.Background())
 	defer cancelBg()
+
+	exclusions, err := retention.Start(bgCtx, dbPool, log)
+	if err != nil {
+		log.Fatal("Failed to load retention exclusions", zap.Error(err))
+	}
+	repo.SetExclusions(exclusions)
 
 	// Start the feature-gate cache (initial DB load + Pub/Sub/ticker refresh). Non-fatal on
 	// error — the cache fails closed (unknown key ⇒ premium-required), so a load failure keeps

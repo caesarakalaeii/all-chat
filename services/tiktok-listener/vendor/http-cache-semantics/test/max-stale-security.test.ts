@@ -26,7 +26,7 @@
  * evaluateRequest()'s max-stale shortcut used to let any client max-stale
  * directive resurrect that deliberately-zeroed entry, so one user's cached
  * Set-Cookie answered another user's request. The first three tests fail
- * against pristine 4.2.0 and pin the fix; the last three pin that the fix
+ * against pristine 4.3.0 and pin the fix; the last three pin that the fix
  * leaves the paths where max-stale is legitimate alone.
  */
 
@@ -131,5 +131,16 @@ describe('GHSA-ch52-4w7c-c8xp: max-stale must not resurrect security-zeroed entr
     );
 
     expect(entry.satisfiesWithoutRevalidation(requestWith('max-stale=100'))).toBe(true);
+  });
+});
+
+describe('GHSA-f27v-pv5m-c5g6: a Vary list containing * never matches', () => {
+  it.each(['*', 'accept, *'])('refuses to reuse a fresh entry with Vary: %s', (vary) => {
+    const request = { headers: { accept: 'text/html' } };
+    const entry = new CachePolicy(request, {
+      headers: { vary, 'cache-control': 'max-age=99' },
+    });
+
+    expect(entry.satisfiesWithoutRevalidation(request)).toBe(false);
   });
 });

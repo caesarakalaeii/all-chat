@@ -82,6 +82,12 @@ func (f *fixture) insert(sql string, args ...any) string {
 	return id
 }
 
+func (f *fixture) exec(sql string) {
+	f.t.Helper()
+	_, err := f.conn.Exec(context.Background(), sql)
+	require.NoError(f.t, err, sql)
+}
+
 // seed inserts a row and records whether the sweep must delete it.
 func (f *fixture) seed(name, table string, wantDeleted bool, sql string, args ...any) {
 	f.t.Helper()
@@ -163,6 +169,17 @@ func seedLogs(f *fixture) {
 		RETURNING id::text`
 	f.seed("alert event older than 30 days", "alert_events", true, alert, overlayID, "30 days 1 hour")
 	f.seed("alert event within 30 days", "alert_events", false, alert, overlayID, "29 days 23 hours")
+
+	f.exec(`INSERT INTO retention_exclusions (platform, platform_user_id) VALUES ('twitch', 'rs-excluded')
+		ON CONFLICT DO NOTHING`)
+	f.t.Cleanup(func() { f.exec(`DELETE FROM retention_exclusions WHERE platform_user_id = 'rs-excluded'`) })
+	const alertBy = `
+		INSERT INTO alert_events (id, overlay_id, platform, event_type, user_id, occurred_at)
+		VALUES (gen_random_uuid(), $1, $2, 'follow', $3, NOW())
+		RETURNING id::text`
+	f.seed("alert of an excluded account", "alert_events", true, alertBy, overlayID, "twitch", "rs-excluded")
+	f.seed("alert of the same id on another platform", "alert_events", false, alertBy, overlayID, "kick", "rs-excluded")
+	f.seed("alert of another account", "alert_events", false, alertBy, overlayID, "twitch", "rs-other")
 
 	const mod = `
 		INSERT INTO moderation_actions (overlay_id, actor_user_id, platform, channel_id, action, outcome, created_at)

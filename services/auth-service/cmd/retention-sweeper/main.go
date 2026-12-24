@@ -53,6 +53,10 @@ var rules = []rule{
 	// Alert-processor event log (migration 106). Write-only: list overlays rank
 	// from Redis, nothing reads these rows back.
 	{"alert_events", `created_at < NOW() - INTERVAL '30 days'`},
+	// Alerts sent by accounts that objected to being recorded (ADR-0096).
+	// alert-processor stops writing them; this removes the ones already there.
+	{"alert_events", `EXISTS (SELECT 1 FROM retention_exclusions x
+		WHERE x.platform = alert_events.platform AND x.platform_user_id = alert_events.user_id)`},
 	// Moderation command audit log (migration 060).
 	{"moderation_actions", `created_at < NOW() - INTERVAL '90 days'`},
 	// Abandoned device-link requests (migration 088): pending rows hold no

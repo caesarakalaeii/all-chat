@@ -48,6 +48,7 @@ import (
 	"github.com/caesar/all-chat/shared/metrics"
 	"github.com/caesar/all-chat/shared/middleware"
 	sharedredis "github.com/caesar/all-chat/shared/redis"
+	"github.com/caesar/all-chat/shared/retention"
 	"github.com/caesar/all-chat/shared/sendall"
 	"github.com/caesar/all-chat/shared/tracing"
 	"github.com/gin-gonic/gin"
@@ -256,6 +257,11 @@ func main() {
 
 	// Create event capture for credit roll sessions
 	eventCapture := sessions.NewEventCapture(redisClient, log)
+	exclusions, err := retention.Start(ctx, db, log)
+	if err != nil {
+		log.Fatal("Failed to load retention exclusions", zap.Error(err))
+	}
+	eventCapture.SetExclusions(exclusions)
 
 	// Async best-effort earn republish (P3-7): a gift-sub/raid burst enqueues event-bearing
 	// messages to engagement:events off the consume goroutine instead of running N synchronous
@@ -499,6 +505,7 @@ func main() {
 					processorMetrics.RecordMessageProcessed("message-processor", rawMsg.Platform, "normalized_event", "failed")
 					continue
 				}
+				unified.User.NoStore = exclusions.ExcludesHistory(unified.Platform, unified.User.ID)
 				processorMetrics.RecordMessageProcessed("message-processor", rawMsg.Platform, "normalized_event", "success")
 				processorMetrics.StageDuration.WithLabelValues("message-processor", rawMsg.Platform, "event_normalization").Observe(time.Since(startNormalize).Seconds())
 
@@ -613,6 +620,7 @@ func main() {
 					processorMetrics.RecordMessageProcessed("message-processor", rawMsg.Platform, "normalized", "failed")
 					continue
 				}
+				unified.User.NoStore = exclusions.ExcludesHistory(unified.Platform, unified.User.ID)
 				processorMetrics.RecordMessageProcessed("message-processor", rawMsg.Platform, "normalized", "success")
 				processorMetrics.StageDuration.WithLabelValues("message-processor", rawMsg.Platform, "normalization").Observe(time.Since(startNormalize).Seconds())
 

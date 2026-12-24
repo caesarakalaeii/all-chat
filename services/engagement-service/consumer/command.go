@@ -176,6 +176,9 @@ func (c *CommandConsumer) handle(ctx context.Context, msg redis.XMessage) error 
 		return nil // no overlay sources this channel — nothing to do
 	}
 	viewerID, err := c.repo.GetOrCreateViewerByPlatform(ctx, job.Platform, job.UserID)
+	if errors.Is(err, repository.ErrRetentionExcluded) {
+		return nil // permanent: ack without recording anything
+	}
 	if err != nil {
 		return fmt.Errorf("resolve viewer for command: %w", err) // transient → retry
 	}
