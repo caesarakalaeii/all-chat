@@ -490,7 +490,7 @@ export const legal = {
     rightsContact:
       'Contact us at {email} or use the Settings page. You also have the right to lodge a complaint with your supervisory authority (Aufsichtsbehörde).',
     rightsChatters:
-      'If you wrote in a channel that uses All-Chat but have never used All-Chat yourself, you can exercise these rights by contacting us with your platform and username. If you object to being recorded, we can exclude your account: your chat and alerts still appear live in overlays and pass through the short-lived queues described in Section\u00A02.2, but we then no longer add you to the alert log, the list-overlay leaderboards or the credit-roll session boards, and, unless you want to keep them, your chat activity no longer creates votes, predictions or points.',
+      'If you wrote in a channel that uses All-Chat but have never used All-Chat yourself, you can exercise these rights by contacting us with your platform and username. If you object to being recorded, we can exclude your account: your chat and alerts still appear live in overlays and pass through the short-lived queues described in Section\u00A02.2, but we then no longer add you to the alert log, the list-overlay leaderboards or the credit-roll session boards, no longer look up or cache your avatar, pronouns or personal emotes, and, unless you want to keep them, your chat activity no longer creates votes, predictions or points.',
     noProfiling:
       'We do not use automated decision-making or profiling within the meaning of Art.\u00A022 DSGVO.',
     youtubeRevoke:

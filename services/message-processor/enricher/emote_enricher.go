@@ -236,7 +236,7 @@ func (e *Enricher) Enrich(ctx context.Context, msg *models.UnifiedChatMessage) e
 	// have personal emotes to put in it. Drop the user id otherwise so the
 	// lookup shares the channel-level entry outright.
 	userID := msg.User.ID
-	if synthetic || !hasPersonalEmotes(msg.Platform) {
+	if synthetic || msg.User.NoStore || !hasPersonalEmotes(msg.Platform) {
 		userID = ""
 	}
 

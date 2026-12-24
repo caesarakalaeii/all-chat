@@ -66,4 +66,5 @@ for P in 'overlay:*:leaderboard:*' 'session:leaderboard:*'; do
 done
 ```
 
-`session:event:*` (full raid and mystery gift messages) expires after 48 hours.
+Avatar, pronoun, emote and identity caches expire by themselves, at the latest 48 hours after
+the exclusion took effect. `session:event:*` (full raid and mystery gift messages) expires after 48 hours.

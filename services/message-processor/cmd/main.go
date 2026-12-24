@@ -505,6 +505,7 @@ func main() {
 					processorMetrics.RecordMessageProcessed("message-processor", rawMsg.Platform, "normalized_event", "failed")
 					continue
 				}
+				unified.User.NoStore = exclusions.ExcludesHistory(unified.Platform, unified.User.ID)
 				processorMetrics.RecordMessageProcessed("message-processor", rawMsg.Platform, "normalized_event", "success")
 				processorMetrics.StageDuration.WithLabelValues("message-processor", rawMsg.Platform, "event_normalization").Observe(time.Since(startNormalize).Seconds())
 
@@ -619,6 +620,7 @@ func main() {
 					processorMetrics.RecordMessageProcessed("message-processor", rawMsg.Platform, "normalized", "failed")
 					continue
 				}
+				unified.User.NoStore = exclusions.ExcludesHistory(unified.Platform, unified.User.ID)
 				processorMetrics.RecordMessageProcessed("message-processor", rawMsg.Platform, "normalized", "success")
 				processorMetrics.StageDuration.WithLabelValues("message-processor", rawMsg.Platform, "normalization").Observe(time.Since(startNormalize).Seconds())
 
