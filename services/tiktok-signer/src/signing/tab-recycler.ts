@@ -81,9 +81,11 @@ export class TabRecycler {
     stale.sort((a, b) => a.openedAt - b.openedAt);
 
     for (const { room, openedAt } of stale) {
-      // Fail closed: an unknown liveness costs nothing to skip, while a
-      // capture of an offline room burns a full capture timeout.
-      if (!(await this.isLive(room).catch(() => false))) continue;
+      // Only a definitive offline answer skips: a capture of an offline room
+      // burns a full capture timeout, but skipping on unknown would let a
+      // blind probe stop recycling, and the age limit exists to keep the
+      // pod from being OOM-killed.
+      if ((await this.isLive(room).catch(() => false)) === false) continue;
       try {
         await viewer.recycleTab(room);
         this.retryAt.delete(room);

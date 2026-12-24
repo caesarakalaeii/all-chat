@@ -75,7 +75,7 @@ describe('TabRecycler', () => {
   it('does not retry a failed room within the age window, but moves on to others', async () => {
     const { recycler, recycled } = recyclerWith({
       ageHours: { flaky: 20, other: 10 },
-      failures: { flaky: 'im/fetch 200 not captured within 90000ms' }
+      failures: { flaky: 'no im/fetch 200 or webcast socket within 90000ms' }
     });
     await recycler.tick();
     await recycler.tick();

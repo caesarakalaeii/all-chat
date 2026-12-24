@@ -21,9 +21,16 @@
 import clsx from 'clsx'
 import { Ban, Clock, Eraser, Gavel, ShieldAlert, Trash2 } from 'lucide-react'
 
+import { AutoModHoldButtons } from '@/components/overlay/AutoModHoldButtons'
 import { CompactEvent } from '@/components/overlay/CompactEvent'
 import { type TFunction, formatTime, useTranslations } from '@/lib/i18n'
-import type { ModEntry, ModKind, ViewItem } from '@/lib/utils/overlayViewModel'
+import {
+  isPendingAutoModHold,
+  type ModEntry,
+  type ModEntryData,
+  type ModKind,
+  type ViewItem,
+} from '@/lib/utils/overlayViewModel'
 
 // Typographic quotation marks around the held message. Punctuation, not copy —
 // the text between them is viewer-authored and never translated.
@@ -98,7 +105,15 @@ function modText(t: TFunction, entry: ModEntry): string {
   }
 }
 
-function ModRow({ entry, t }: { entry: ModEntry; t: TFunction }) {
+function ModRow({
+  entry,
+  t,
+  automod,
+}: {
+  entry: ModEntry
+  t: TFunction
+  automod?: ActivityPanelAutoMod
+}) {
   const Icon = MOD_ICON[entry.kind]
   // An AutoMod hold is the one row that can still be waiting on a decision, so
   // it gets a second badge saying which: 'held' until it resolves, then the
@@ -132,6 +147,15 @@ function ModRow({ entry, t }: { entry: ModEntry; t: TFunction }) {
           </span>
         )}
         <span className="min-w-0 flex-1 truncate text-text-sub">{modText(t, entry)}</span>
+        {/* Resolve buttons on a still-pending hold, regardless of the overlay's
+            inline-feed toggle: the activity log is owner-only surface, so the
+            owner can always close a hold from here. */}
+        {automod?.canResolve && isPendingAutoModHold(entry) && (
+          <AutoModHoldButtons
+            busy={automod.isBusy(entry)}
+            onDecision={(decision) => automod.onDecision(entry, decision)}
+          />
+        )}
       </div>
       {/* The held message is viewer-authored text, so only the quotation marks
           around it belong to the UI. */}
@@ -146,10 +170,19 @@ function ModRow({ entry, t }: { entry: ModEntry; t: TFunction }) {
   )
 }
 
+/** Resolve wiring for pending AutoMod hold rows (same shape as ChatPanel's). */
+export interface ActivityPanelAutoMod {
+  canResolve: boolean
+  isBusy: (hold: ModEntryData) => boolean
+  onDecision: (hold: ModEntryData, decision: 'approve' | 'deny') => void
+}
+
 interface ActivityPanelProps {
   events: ViewItem[]
   system: ViewItem[]
   moderationLog: ModEntry[]
+  /** Resolve wiring for pending AutoMod holds; omit to render the log read-only. */
+  automod?: ActivityPanelAutoMod
 }
 
 /**
@@ -157,7 +190,7 @@ interface ActivityPanelProps {
  * into one newest-first chronological list (no scroll pinning needed — new
  * items appear at the top).
  */
-export function ActivityPanel({ events, system, moderationLog }: ActivityPanelProps) {
+export function ActivityPanel({ events, system, moderationLog, automod }: ActivityPanelProps) {
   const t = useTranslations()
   const entries: Array<{ id: string; at: number; node: React.ReactNode }> = [
     ...[...events, ...system].map((item, i) => ({
@@ -168,7 +201,7 @@ export function ActivityPanel({ events, system, moderationLog }: ActivityPanelPr
     ...moderationLog.map((entry) => ({
       id: `mod-${entry.id}`,
       at: entry.at,
-      node: <ModRow entry={entry} t={t} />,
+      node: <ModRow entry={entry} t={t} automod={automod} />,
     })),
   ].sort((a, b) => b.at - a.at)
 

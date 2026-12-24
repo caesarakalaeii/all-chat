@@ -200,6 +200,8 @@ export const docs = {
     tocModeration: 'Moderate your chat',
     tocEngagement: 'Polls, predictions & points',
     tocEventsCredits: 'Events & credit roll',
+    tocAlerts: 'Alert overlays',
+    tocCommands: 'Chat commands & timers',
     tocSharing: 'Share an overlay',
     tocThemes: 'Pick a theme',
     tocCustomize: 'Make it your own',
@@ -284,6 +286,12 @@ export const docs = {
     moderationEnable:
       'The first time, use {enable} to grant the extra permissions (for Discord you re-invite the bot). Moderating from your overlay is a {premium} feature.',
     moderationEnableEmphasis: 'Enable moderation & chat sending',
+    moderationAutoMod:
+      "{automod}: on Twitch, once the moderation log is on in the monitor, every message AutoMod holds for review shows up in the activity feed with a green check to approve it and a red X to deny it. Turn on {setting} in an overlay's Messages settings and they also appear right in that overlay's chat, only for you signed in as the owner, never for viewers. YouTube has no API for messages it holds for review, so this is Twitch only.",
+    moderationAutoModEmphasis: 'AutoMod holds',
+    streamInfoBody:
+      "Change the stream's title and category straight from the monitor view with {streamInfo}. Twitch and Kick support title and category; YouTube supports the title and description of the live broadcast, with no game category. Editing stream info is a {premium} feature, and a delegated moderator can do it only when the streamer grants it per moderator under {moderators}.",
+    streamInfoEmphasis: 'Stream info',
     engagementHeading: 'Polls, predictions & points',
     engagementIntro:
       'All-Chat has its own {polls}, {predictions} and {points} that work across every connected platform, not just Twitch.',
@@ -319,6 +327,16 @@ export const docs = {
     creditsEmphasis: 'Credits',
     creditRollEmphasis: 'Credit Roll',
     creditsCopyUrlEmphasis: 'Copy Credits OBS URL',
+    alertsHeading: 'Alert overlays',
+    alertsBody:
+      'Create an overlay of kind {kind} to get an alert box as its own OBS Browser Source. Twitch subs, bits, raids and follows, YouTube Super Chats and memberships, Kick subs and hosts and TikTok gifts pop up with your own text, GIF and sound, or with your own HTML, CSS and JavaScript. Alert overlays are free; uploading your own media is premium. The {guide} walks through the setup.',
+    alertsKindEmphasis: 'Alerts',
+    alertsGuideLinkText: 'stream alerts guide',
+    commandsHeading: 'Chat commands & timers',
+    commandsBody:
+      'Under {nav} in the top bar you define !commands, keyword triggers and timers once, and they answer in every chat your overlays carry. Replies come from the All-Chat Bot or your own account. They are free in Twitch and Kick chat and premium in YouTube chat. The {guide} has the details.',
+    commandsNavEmphasis: 'Commands',
+    commandsGuideLinkText: 'chat bot guide',
     sharingHeading: 'Share an overlay',
     sharingBody:
       "{share} lets another streamer pull your overlay's chat into theirs — handy for collabs and raids. Send a request to their Twitch username; once they accept, your overlay appears in their editor under {sharedOverlays} to add as a source, and either of you can revoke it later. Sharing is a {premium} feature.",
@@ -394,7 +412,8 @@ export const docs = {
     premiumIntro:
       'All-Chat is free and open source. A Premium subscription — via Patreon, connected in {settings} — unlocks:',
     premiumSettingsEmphasis: 'Settings → Premium',
-    premiumModeration: '{label} — delete, timeout and ban from the chat monitor.',
+    premiumModeration:
+      '{label} — delete, timeout and ban from the chat monitor, and approve or deny Twitch AutoMod holds.',
     premiumModerationEmphasis: 'Moderate from your overlay',
     premiumTts: '{label} — premium TTS voices (basic browser TTS is free).',
     premiumTtsEmphasis: 'ElevenLabs text-to-speech',
@@ -425,6 +444,8 @@ export const docs = {
     chatAvatarSize: 'Avatar width and height.',
     chatUsernameFontSize: 'Username size.',
     chatEmoteScale: 'Emote size multiplier.',
+    chatOverlayScale:
+      'Size multiplier for the whole chat (text, avatars, badges, emotes, spacing).',
     chatShowAvatars: 'Set to none to hide avatars.',
     chatShowBadges: 'Set to none to hide badges.',
     chatShowTimestamps: 'Set to none to hide timestamps.',

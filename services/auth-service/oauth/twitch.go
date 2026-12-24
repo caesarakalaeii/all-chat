@@ -131,7 +131,9 @@ var twitchModerationScopesByAction = map[string][]string{
 	// say when one starts. Owner-only like "engagement": it is a scope on the requester's
 	// own channel.
 	"ads": {"channel:read:ads"},
-
+	// "channel_info" is the owner re-consent for editing the stream's title/category/language
+	// (ADR-0095). Owner-credential: only the broadcaster can manage their own broadcast.
+	"channel_info": {"channel:manage:broadcast"},
 	// The eight moderator:read:* scopes are what channel.moderate v2 requires; Twitch
 	// accepts the corresponding moderator:manage:* as a superset for some of them, but we
 	// request the narrow read form. The order is the order the consent screen shows.
@@ -144,11 +146,12 @@ var twitchModerationScopesByAction = map[string][]string{
 		"moderator:read:warnings",
 		"moderator:read:moderators",
 		"moderator:read:vips",
-		// This iteration only READS AutoMod events: there is no Approve/Deny button and no
-		// POST /helix/moderation/automod/message call anywhere in this codebase. But Twitch
-		// requires moderator:manage:automod to create an automod.message.hold subscription
-		// and there is no read-only alternative. That is Twitch's scope design, not ours —
-		// dropping this scope silently leaves the AutoMod panel with no events to show.
+		// Twitch requires moderator:manage:automod both to create an
+		// automod.message.hold subscription and to resolve a held message
+		// (POST /helix/moderation/automod/message, moderation-service's automod
+		// action — owner-only, never delegated). The two consumers share this
+		// one consent, so the resolve path rides the mod-log opt-in with no
+		// second consent round.
 		"moderator:manage:automod",
 	},
 }

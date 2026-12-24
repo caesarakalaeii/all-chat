@@ -70,6 +70,9 @@ export const overlayEditor = {
     emoteScale: 'Emote scale',
     emoteScaleNote:
       'Emote scale applies to third-party emotes (7TV, BTTV, FFZ). Standard emoji are not affected.',
+    overlayScale: 'Overall size',
+    overlayScaleNote:
+      'Scales the whole chat: text, avatars, badges, emotes and spacing together. Raise it when the chat is too small to read on a large browser source.',
   },
   events: {
     sizeModifier: 'Size modifier',
@@ -139,6 +142,11 @@ export const overlayEditor = {
     addCommonBots: 'Add common bots',
     blockedKeywords: 'Blocked keywords',
     blockedKeywordsPlaceholder: 'Type keyword or regex, press Enter',
+    keywordAction: 'When a keyword matches',
+    keywordActionHide: 'Hide whole message',
+    keywordActionMask: 'Mask the word (****)',
+    keywordActionNote:
+      'Masking happens on the server, so the extension and every overlay see the censored text. Patterns the server cannot compile are left as they are.',
     removeTag: 'Remove {tag}',
     hideCommands: 'Hide bot commands (!)',
     // sectionRegistry.ts duplicates this label so the editor settings search
@@ -551,6 +559,8 @@ export const overlayEditor = {
     credits: 'Credits',
     clone: 'Clone',
     cloning: 'Cloning\u2026',
+    rename: 'Rename overlay',
+    renameLabel: 'Overlay name',
     copyObsUrl: 'Copy OBS URL',
     copiedObsUrl: 'Copied!',
     obsHelpTrigger: 'How do I add this to OBS?',
@@ -734,8 +744,14 @@ export const overlayEditor = {
     gift: 'TikTok gift',
     share: 'TikTok share',
     tiktok_subscription: 'TikTok subscription',
+    tiktok_follow: 'TikTok follow',
     power_up: 'Power-up',
     gift_received: 'Received gift membership',
+    kick_subscription: 'Kick subscription',
+    kick_gift_subscription: 'Kick gifted subs',
+    kick_host: 'Kick host',
+    kick_kicks: 'KICKs gift',
+    kick_follow: 'Kick follow',
     chat_command: 'Chat command',
   },
   // Injecting a fake chat message so a streamer can see their overlay react.
@@ -783,9 +799,13 @@ export const overlayEditor = {
     feedAnchorBottom: 'Bottom edge — feed grows upward',
     feedAnchorHint:
       'Which edge of the overlay the feed sits on when it is not full. Anchor it to the bottom and each new message pushes the older ones up.',
+    showAutoModHolds: 'Show Twitch AutoMod holds in chat',
+    showAutoModHoldsHint:
+      'Held messages appear inline in the chat feed with an approve and a deny button. Only you see them — you must be signed in as the overlay owner, and viewers and anonymous OBS sources never do. Twitch only, and it needs the moderation log enabled in the Monitor view.',
     entryAnimationLabel: 'Entry Animation',
     entryAnimationHint: 'How new messages appear on the overlay',
     animationDefault: 'Fade + slide up (default)',
+    animationNone: 'None (appear instantly)',
     animationFlyLeft: 'Fly in from left',
     animationFlyRight: 'Fly in from right',
     animationFlySpring: 'Fly in with overshoot',
@@ -900,9 +920,6 @@ export const overlayEditor = {
     scrollSpeedLabel: 'Scroll Speed (pixels per second, 1-100)',
     // Shared by the scroll-speed and opacity sliders.
     currentValue: 'Current: {value}',
-    durationLabel: 'Display Duration (seconds)',
-    durationHint:
-      'The shortest time the roll runs before it starts over (10-300 seconds). A roll too long to fit scrolls to its end and waits out the pause first.',
     restartDelayLabel: 'Pause Before Restart (seconds)',
     restartDelayHint:
       'How long the end of the roll stays on screen before it starts over (0-3600 seconds).',
@@ -1034,9 +1051,14 @@ export const overlayEditor = {
     kickSubsLabel: 'Subscriptions',
     kickSubsDescription: 'Kick channel subscriptions',
     // The render site spelled the ampersand &amp;; a catalog string is not HTML.
-    kickGiftsLabel: 'Gifts & Donations',
-    kickGiftsDescription: 'Gift subscriptions and donations',
-    kickCaveat: '⚠️ Kick events require reverse-engineering and may not be available yet.',
+    kickGiftsLabel: 'Gifted subs & KICKs',
+    kickGiftsDescription: 'Gifted subscriptions and KICKs gifts',
+    kickHostsLabel: 'Hosts',
+    kickHostsDescription: 'Another Kick channel hosts yours',
+    kickFollowsLabel: 'Follows',
+    kickFollowsDescription: 'New followers of the Kick channel',
+    kickCaveat:
+      "Subscriptions, gifted subs and hosts come from the feed kick.com itself uses, which Kick does not document and can change without notice. Follows and KICKs gifts come from Kick's official API.",
     tiktokLikesLabel: 'Likes',
     tiktokLikesDescription: 'Likes sent during stream (aggregated)',
     tiktokGiftsLabel: 'Gifts',
@@ -1151,6 +1173,7 @@ export const overlayEditor = {
     shareRequestFailed: 'Failed to send share request',
     cloned: 'Overlay cloned',
     cloneFailed: 'Failed to clone overlay',
+    renameFailed: 'Failed to rename overlay',
     // U+2014 em dash, U+2026 ellipsis.
     overlayIdReset: 'Overlay ID reset \u2014 redirecting\u2026',
     overlayIdResetFailed: 'Failed to reset overlay ID',

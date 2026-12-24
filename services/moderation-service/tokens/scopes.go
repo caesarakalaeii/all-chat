@@ -103,6 +103,23 @@ func (c *TwitchScopeChecker) AdBreaksGranted(ctx context.Context, userID, channe
 	return models.AdBreaksGranted(cred.GrantedScopes), nil
 }
 
+// CanEditChannelInfo reports whether the owner's Twitch credential grants
+// channel:manage:broadcast (stream title/category editing, ADR-0095). A missing
+// credential yields false, mirroring GrantedActions.
+func (c *TwitchScopeChecker) CanEditChannelInfo(ctx context.Context, userID, platform, channelID string) (bool, error) {
+	if platform != "twitch" {
+		return false, nil
+	}
+	cred, err := c.src.Resolve(ctx, userID, channelID)
+	if errors.Is(err, ErrNoCredential) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return models.CanEditChannelInfoForScopes(platform, cred.GrantedScopes), nil
+}
+
 // facebookCredentialResolver is the subset of FacebookSource the scope checker needs.
 type facebookCredentialResolver interface {
 	Resolve(ctx context.Context, userID, channelID string) (*FacebookCredential, error)
@@ -141,6 +158,12 @@ func (c *FacebookScopeChecker) GrantedActions(ctx context.Context, userID, platf
 // CanSend reports whether the owner's Facebook credential allows sending chat.
 // Facebook has no streamer chat-send path (ADR-0060): always false.
 func (c *FacebookScopeChecker) CanSend(ctx context.Context, userID, platform, channelID string) (bool, error) {
+	return false, nil
+}
+
+// CanEditChannelInfo reports whether the owner's Facebook credential allows channel-info
+// editing. Facebook has no stream-info write path (ADR-0060): always false.
+func (c *FacebookScopeChecker) CanEditChannelInfo(ctx context.Context, userID, platform, channelID string) (bool, error) {
 	return false, nil
 }
 
@@ -240,4 +263,37 @@ func (c *YouTubeScopeChecker) CanSend(ctx context.Context, userID, platform, cha
 		return false, err
 	}
 	return models.CanSendForYouTubeScopes(cred.GrantedScopes), nil
+}
+
+// CanEditChannelInfo reports whether the owner's Kick credential grants channel:write
+// (stream title/category editing, ADR-0095). A missing credential yields false, mirroring
+// GrantedActions.
+func (c *KickScopeChecker) CanEditChannelInfo(ctx context.Context, userID, platform, channelID string) (bool, error) {
+	if platform != "kick" {
+		return false, nil
+	}
+	cred, err := c.src.Resolve(ctx, userID, channelID)
+	if errors.Is(err, ErrNoCredential) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return models.CanEditChannelInfoForScopes(platform, cred.GrantedScopes), nil
+}
+
+// CanEditChannelInfo reports whether the owner's YouTube credential grants force-ssl (the
+// scope videos.update needs, shared with moderation). A missing credential yields false.
+func (c *YouTubeScopeChecker) CanEditChannelInfo(ctx context.Context, userID, platform, channelID string) (bool, error) {
+	if platform != "youtube" {
+		return false, nil
+	}
+	cred, err := c.src.Resolve(ctx, userID, channelID)
+	if errors.Is(err, ErrNoCredential) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return models.CanEditChannelInfoForScopes(platform, cred.GrantedScopes), nil
 }

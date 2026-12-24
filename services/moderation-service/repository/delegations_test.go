@@ -71,6 +71,49 @@ func TestListDelegationsFor(t *testing.T) {
 	assert.True(t, d.Platforms[0].Enabled)
 }
 
+// The stream-info opt-in is written by UpdateGrant and read back by both the authorization
+// path and the moderator's own listing; a projection that drops it silently denies the edit.
+func TestChannelInfoFlagRoundTrip(t *testing.T) {
+	repo, cleanup := setupTestRepo(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	modID := newModerator(t, repo, "A Moderator")
+	grantID := grantWithLegs(t, repo, modID, "active", []string{"delete"}, []string{"twitch"})
+
+	read := func() (bool, bool) {
+		t.Helper()
+		access, err := repo.ResolveOverlayAccess(ctx, overlayID, modID)
+		require.NoError(t, err)
+		delegations, err := repo.ListDelegationsFor(ctx, modID)
+		require.NoError(t, err)
+		require.Len(t, delegations, 1)
+		return access.ChannelInfo, delegations[0].ChannelInfo
+	}
+
+	access, listed := read()
+	assert.False(t, access, "the opt-in defaults off")
+	assert.False(t, listed)
+
+	on, off := true, false
+	updated, err := repo.UpdateGrant(ctx, overlayID, grantID, nil, nil, &on)
+	require.NoError(t, err)
+	assert.True(t, updated.ChannelInfo)
+	access, listed = read()
+	assert.True(t, access)
+	assert.True(t, listed)
+
+	updated, err = repo.UpdateGrant(ctx, overlayID, grantID, []string{"ban"}, nil, nil)
+	require.NoError(t, err)
+	assert.True(t, updated.ChannelInfo, "a nil flag must leave the opt-in alone")
+
+	updated, err = repo.UpdateGrant(ctx, overlayID, grantID, nil, nil, &off)
+	require.NoError(t, err)
+	assert.False(t, updated.ChannelInfo)
+	access, _ = read()
+	assert.False(t, access)
+}
+
 // The listing is scoped to the caller. A moderator on one overlay must not see another's.
 func TestListDelegationsFor_ScopedToTheModerator(t *testing.T) {
 	repo, cleanup := setupTestRepo(t)

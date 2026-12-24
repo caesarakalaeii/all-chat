@@ -18,6 +18,7 @@ package router
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -131,6 +132,14 @@ func (r *Repository) FindTwitchChannelForOverlay(ctx context.Context, overlayID 
 	return channelName, nil
 }
 
+// Values of filter_settings.keyword_action: what a blocked-keyword match does to a
+// message. Hide drops the whole message (the only behaviour before issue #1325);
+// mask stars out the matched text in the backend and delivers the rest.
+const (
+	KeywordActionHide = "hide"
+	KeywordActionMask = "mask"
+)
+
 // OverlayConfig is the per-overlay config the chat path reads once per message and overlay.
 type OverlayConfig struct {
 	// SevenTVEmoteSetID is the explicit 7TV emote-set override, empty when none is set.
@@ -138,30 +147,72 @@ type OverlayConfig struct {
 	// ShowPronouns is the overlay's pronoun display toggle; the pronoun lookup runs only
 	// when it is on.
 	ShowPronouns bool
+	// BannedWords are the overlay's blocked-keyword patterns (case-insensitive regexes,
+	// where a literal string is a valid pattern). Nil when none are configured.
+	BannedWords []string
+	// KeywordAction is KeywordActionHide or KeywordActionMask, never anything else.
+	KeywordAction string
 }
 
 const findOverlayConfigSQL = `
 		SELECT COALESCE(seventv_emote_set_id, ''),
 		       display_settings -> 'show_pronouns',
-		       visual_settings -> 'showPronouns'
+		       visual_settings -> 'showPronouns',
+		       filter_settings -> 'banned_words',
+		       filter_settings ->> 'keyword_action'
 		FROM overlay_configs
 		WHERE overlay_id = $1
 	`
 
 // FindOverlayConfig returns the overlay's chat-path config. An overlay without a config
-// row gets the defaults the overlay page uses: no 7TV override, pronouns on.
+// row gets the defaults the overlay page uses: no 7TV override, pronouns on, no blocked
+// keywords and today's hide-the-message action.
 func (r *Repository) FindOverlayConfig(ctx context.Context, overlayID string) (OverlayConfig, error) {
 	var cfg OverlayConfig
-	var displayShowPronouns, visualShowPronouns []byte
-	err := r.db.QueryRow(ctx, findOverlayConfigSQL, overlayID).Scan(&cfg.SevenTVEmoteSetID, &displayShowPronouns, &visualShowPronouns)
+	var displayShowPronouns, visualShowPronouns, rawBannedWords []byte
+	var rawKeywordAction *string
+	err := r.db.QueryRow(ctx, findOverlayConfigSQL, overlayID).Scan(
+		&cfg.SevenTVEmoteSetID,
+		&displayShowPronouns,
+		&visualShowPronouns,
+		&rawBannedWords,
+		&rawKeywordAction,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return OverlayConfig{ShowPronouns: true}, nil
+		return OverlayConfig{ShowPronouns: true, KeywordAction: KeywordActionHide}, nil
 	}
 	if err != nil {
 		return OverlayConfig{}, fmt.Errorf("failed to query overlay config: %w", err)
 	}
 	cfg.ShowPronouns = showPronouns(displayShowPronouns, visualShowPronouns)
+	cfg.BannedWords = bannedWords(rawBannedWords)
+	cfg.KeywordAction = keywordAction(rawKeywordAction)
 	return cfg, nil
+}
+
+// bannedWords reads filter_settings.banned_words (nil = key absent) as the overlay's
+// blocked-keyword patterns. filter_settings is free-form JSONB written by the overlay
+// editor, so anything that is not a list of strings means no keywords: a half-read list
+// would censor text the streamer never asked to censor.
+func bannedWords(raw []byte) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var words []string
+	if err := json.Unmarshal(raw, &words); err != nil || len(words) == 0 {
+		return nil
+	}
+	return words
+}
+
+// keywordAction resolves filter_settings.keyword_action (nil = key absent). Only the
+// exact string "mask" turns masking on; every other value, including a missing key,
+// is the hide-the-whole-message behaviour overlays had before the setting existed.
+func keywordAction(raw *string) string {
+	if raw != nil && *raw == KeywordActionMask {
+		return KeywordActionMask
+	}
+	return KeywordActionHide
 }
 
 // showPronouns resolves the pronoun toggle from its two raw JSON values (nil = key absent)
@@ -195,7 +246,8 @@ func (r *Router) TwitchChannelForOverlay(ctx context.Context, overlayID string) 
 	return r.repo.FindTwitchChannelForOverlay(ctx, overlayID)
 }
 
-// OverlayConfig returns the overlay's 7TV emote-set override and pronoun toggle.
+// OverlayConfig returns the overlay's 7TV emote-set override, pronoun toggle and
+// blocked-keyword settings.
 func (r *Router) OverlayConfig(ctx context.Context, overlayID string) (OverlayConfig, error) {
 	return r.repo.FindOverlayConfig(ctx, overlayID)
 }

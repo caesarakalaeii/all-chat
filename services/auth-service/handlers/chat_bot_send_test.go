@@ -422,7 +422,7 @@ func TestSendCustomBotKickMessage_TypeUserWithBotToken(t *testing.T) {
 
 	calls := transport.chatCalls()
 	require.Len(t, calls, 1)
-	assert.Equal(t, `{"broadcaster_user_id":"123456","content":"hello","type":"user"}`, calls[0].body)
+	assert.Equal(t, `{"broadcaster_user_id":123456,"content":"hello","type":"user"}`, calls[0].body)
 	assert.Equal(t, "Bearer bot-token", calls[0].authorization, "a custom Kick bot speaks with its OWN user token")
 }
 
@@ -437,7 +437,7 @@ func TestSendCustomBotKickMessage_LinkedKickAddressesLinkedChannel(t *testing.T)
 
 	calls := transport.chatCalls()
 	require.Len(t, calls, 1)
-	assert.Equal(t, `{"broadcaster_user_id":"130554250","content":"hello","type":"user"}`, calls[0].body)
+	assert.Equal(t, `{"broadcaster_user_id":130554250,"content":"hello","type":"user"}`, calls[0].body)
 	assert.Equal(t, "Bearer bot-token", calls[0].authorization)
 }
 

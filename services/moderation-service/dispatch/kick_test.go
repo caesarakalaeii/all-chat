@@ -18,6 +18,7 @@ package dispatch
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -77,6 +78,11 @@ type fakeKickAPI struct {
 	target      string
 	duration    int
 	messageID   string
+
+	// channel-info leg (ADR-0095).
+	chinfoPayload json.RawMessage
+	chinfoQuery   string
+	chinfoUpdate  map[string]any
 }
 
 func (f *fakeKickAPI) next(token, broadcaster string) error {
@@ -249,4 +255,46 @@ func TestKickDispatch_OwnerUnauthorizedAfterRefreshIsReauth(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, models.DispatchReauthRequired, res.Outcome)
 	assert.Equal(t, "unauthorized after refresh", res.PlatformStatus)
+}
+
+// --- channel-info leg (ADR-0095) ---
+
+func (f *fakeKickAPI) GetChannel(_ context.Context, token, broadcasterID string) (json.RawMessage, error) {
+	f.tokensSeen = append(f.tokensSeen, token)
+	f.broadcaster, f.method = broadcasterID, "getchannel"
+	if f.calls < len(f.results) {
+		err := f.results[f.calls]
+		f.calls++
+		if err != nil {
+			return nil, err
+		}
+	}
+	if f.chinfoPayload != nil {
+		return f.chinfoPayload, nil
+	}
+	return json.RawMessage(`{"data":[{"stream_title":"Kick title","category":{"id":42,"name":"Minecraft"}}]}`), nil
+}
+
+func (f *fakeKickAPI) UpdateChannel(_ context.Context, token, broadcasterID string, title, categoryID *string) error {
+	f.method = "updatechannel"
+	f.broadcaster = broadcasterID
+	f.tokensSeen = append(f.tokensSeen, token)
+	f.chinfoUpdate = map[string]any{"title": title, "category_id": categoryID}
+	if f.calls < len(f.results) {
+		err := f.results[f.calls]
+		f.calls++
+		return err
+	}
+	f.calls++
+	return nil
+}
+
+func (f *fakeKickAPI) SearchCategories(_ context.Context, token, query string) (json.RawMessage, error) {
+	f.method = "searchcategories"
+	f.tokensSeen = append(f.tokensSeen, token)
+	f.chinfoQuery = query
+	if f.chinfoPayload != nil {
+		return f.chinfoPayload, nil
+	}
+	return json.RawMessage(`{"data":[{"id":42,"name":"Minecraft"}]}`), nil
 }

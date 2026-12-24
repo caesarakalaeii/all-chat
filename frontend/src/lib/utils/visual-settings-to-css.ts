@@ -69,6 +69,7 @@ export const PROPERTY_MAP: ReadonlyArray<[keyof VisualSettings, string]> = [
   ['avatarSize', '--chat-avatar-size'],
   ['badgeSize', '--chat-badge-size'],
   ['emoteScale', '--chat-emote-scale'],
+  ['overlayScale', '--chat-overlay-scale'],
   // Platform accents
   ['twitchAccent', '--platform-twitch-accent'],
   ['youtubeAccent', '--platform-youtube-accent'],

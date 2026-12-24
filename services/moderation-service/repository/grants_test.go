@@ -398,20 +398,20 @@ func TestUpdateGrant(t *testing.T) {
 	grant, _ := inviteFor(t, repo, InviteParams{Actions: []string{"delete"}, Platforms: []string{"twitch"}})
 
 	t.Run("actions are replaced, not merged", func(t *testing.T) {
-		updated, err := repo.UpdateGrant(ctx, overlayID, grant.ID, []string{"timeout"}, nil)
+		updated, err := repo.UpdateGrant(ctx, overlayID, grant.ID, []string{"timeout"}, nil, nil)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"timeout"}, updated.Actions,
 			"narrowing a grant must actually remove what was taken away")
 	})
 
 	t.Run("a leg can be enabled and disabled", func(t *testing.T) {
-		updated, err := repo.UpdateGrant(ctx, overlayID, grant.ID, nil, map[string]bool{"kick": true})
+		updated, err := repo.UpdateGrant(ctx, overlayID, grant.ID, nil, map[string]bool{"kick": true}, nil)
 		require.NoError(t, err)
 		legs := legsByPlatform(updated)
 		assert.True(t, legs["kick"].Enabled)
 		assert.True(t, legs["twitch"].Enabled, "an unmentioned platform is left alone")
 
-		updated, err = repo.UpdateGrant(ctx, overlayID, grant.ID, nil, map[string]bool{"twitch": false})
+		updated, err = repo.UpdateGrant(ctx, overlayID, grant.ID, nil, map[string]bool{"twitch": false}, nil)
 		require.NoError(t, err)
 		legs = legsByPlatform(updated)
 		assert.False(t, legs["twitch"].Enabled)
@@ -419,7 +419,7 @@ func TestUpdateGrant(t *testing.T) {
 	})
 
 	t.Run("nil arguments leave the grant untouched", func(t *testing.T) {
-		before, err := repo.UpdateGrant(ctx, overlayID, grant.ID, nil, nil)
+		before, err := repo.UpdateGrant(ctx, overlayID, grant.ID, nil, nil, nil)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"timeout"}, before.Actions)
 	})
@@ -433,14 +433,14 @@ func TestUpdateGrant(t *testing.T) {
 		require.NoError(t, err)
 		foreign, _ := inviteFor(t, repo, InviteParams{OverlayID: otherOverlay})
 
-		_, err = repo.UpdateGrant(ctx, overlayID, foreign.ID, []string{"ban"}, nil)
+		_, err = repo.UpdateGrant(ctx, overlayID, foreign.ID, []string{"ban"}, nil, nil)
 		assert.ErrorIs(t, err, ErrGrantNotFound)
 	})
 
 	t.Run("an unknown or malformed grant id", func(t *testing.T) {
-		_, err := repo.UpdateGrant(ctx, overlayID, uuid.New().String(), []string{"ban"}, nil)
+		_, err := repo.UpdateGrant(ctx, overlayID, uuid.New().String(), []string{"ban"}, nil, nil)
 		assert.ErrorIs(t, err, ErrGrantNotFound)
-		_, err = repo.UpdateGrant(ctx, overlayID, "not-a-uuid", []string{"ban"}, nil)
+		_, err = repo.UpdateGrant(ctx, overlayID, "not-a-uuid", []string{"ban"}, nil, nil)
 		assert.ErrorIs(t, err, ErrGrantNotFound, "a bad id must not surface as a 500")
 	})
 
@@ -448,7 +448,7 @@ func TestUpdateGrant(t *testing.T) {
 		revoked, _ := inviteFor(t, repo, InviteParams{})
 		_, err := repo.RevokeGrant(ctx, overlayID, revoked.ID, ownerID)
 		require.NoError(t, err)
-		_, err = repo.UpdateGrant(ctx, overlayID, revoked.ID, []string{"ban"}, nil)
+		_, err = repo.UpdateGrant(ctx, overlayID, revoked.ID, []string{"ban"}, nil, nil)
 		assert.ErrorIs(t, err, ErrGrantNotFound)
 	})
 }

@@ -88,24 +88,6 @@ func TestPubSubPublisher_ChatUpdateRoutesToUpdatesChannel(t *testing.T) {
 	assert.Equal(t, "overlay:overlay-123", second.Channel)
 }
 
-func TestPubSubPublisher_PublishToMultiple_IsolatesFailures(t *testing.T) {
-	mr, err := miniredis.Run()
-	require.NoError(t, err)
-	defer mr.Close()
-
-	p := newTestPublisher(t, mr)
-
-	msg := &models.UnifiedChatMessage{
-		ID:       "test-msg-2",
-		Platform: "twitch",
-		Message:  models.MessageInfo{Text: "hello"},
-	}
-
-	// Publishing to multiple overlays should work without pipeline
-	err = p.PublishToMultiple(context.Background(), []string{"overlay-1", "overlay-2", "overlay-3"}, msg)
-	require.NoError(t, err)
-}
-
 func TestPubSubPublisher_NewPublisher_AcceptsMetrics(t *testing.T) {
 	mr, err := miniredis.Run()
 	require.NoError(t, err)
@@ -118,21 +100,4 @@ func TestPubSubPublisher_NewPublisher_AcceptsMetrics(t *testing.T) {
 	p := NewPubSubPublisher(client, zaptest.NewLogger(t), m)
 	require.NotNil(t, p)
 	assert.NotNil(t, p.metrics)
-}
-
-func TestPubSubPublisher_PublishToMultiple_EmptyList(t *testing.T) {
-	mr, err := miniredis.Run()
-	require.NoError(t, err)
-	defer mr.Close()
-
-	p := newTestPublisher(t, mr)
-
-	msg := &models.UnifiedChatMessage{
-		ID:       "test-msg-3",
-		Platform: "twitch",
-	}
-
-	// Empty list should not error
-	err = p.PublishToMultiple(context.Background(), []string{}, msg)
-	require.NoError(t, err)
 }

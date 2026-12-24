@@ -297,7 +297,7 @@ This service maintains **byte-for-byte compatibility** with the official youtube
 
 ## Deployment
 
-See [ROLLOUT_GUIDE.md](../../docs/deployment/ROLLOUT_GUIDE.md) for canary deployment instructions.
+See [docs/architecture/02-DEPLOYMENT.md](../../docs/architecture/02-DEPLOYMENT.md) for the canary rollout setup and thresholds.
 
 ### Docker Build
 
@@ -419,6 +419,13 @@ to a 60s cadence and giving up after 1h of fruitless polling. It is **not**
 leader-gated (only poller startup is), so every instance runs its own loop for a
 demanded channel — always reason per pod, never over a fleet-wide `sum()`.
 
+A parked channel resumes on a demand change, on Rediscover from the chat monitor,
+or when another platform of one of its overlays goes live: each pod holds one
+`platform:event:*` pattern subscription (twitch-eventsub-listener publishes there
+on `stream.online`). The same event makes a running loop retry at once and restarts
+its 1h clock. An overlay connected around the clock never changes demand, so
+without that event its channel would stay parked through the stream.
+
 **Concurrent loops per channel (invariant: ≤ 1 per instance):**
 ```promql
 max by (channel_id) (youtube_listener_discovery_loops_active{namespace="allchat"})
@@ -435,6 +442,15 @@ max by (channel_id) (rate(youtube_listener_discovery_attempts_total{namespace="a
 Alerted on as `AllChatYouTubeDiscoveryRetryStorm`. A fresh loop briefly reaches
 ≈0.027/sec during its 10s/20s/30s aggressive phase; sustained values above that mean
 duplicate loops or something forcing constant rediscovery.
+
+A cross-platform `stream.online` (another platform on the same overlay went live)
+makes a running discovery loop retry at once, but it restarts the aggressive
+10s/20s/30s phase at most once per `minBackoffResetInterval` (15m) per channel,
+and it un-parks a channel whose discovery gave up. A source that emits
+`stream.online` every few minutes would otherwise rewind the backoff ladder
+forever and hold one loop at ≈0.037/sec — the
+cause of a past `AllChatYouTubeDiscoveryRetryStorm`. Look for "Cross-platform
+reset ignored for backoff" in the logs to see the suppression working.
 
 **Channels parked after 1h of fruitless polling:**
 ```promql
@@ -563,4 +579,4 @@ See `docs/architecture/04-OBSERVABILITY.md` for complete dashboard configuration
 
 ## Troubleshooting
 
-See [TROUBLESHOOTING_INNERTUBE.md](../../docs/deployment/TROUBLESHOOTING_INNERTUBE.md) for issue diagnosis and resolution.
+See [docs/troubleshooting/youtube.md](../../docs/troubleshooting/youtube.md) (Innertube Argo Rollout section) and [docs/architecture/02-DEPLOYMENT.md](../../docs/architecture/02-DEPLOYMENT.md) for issue diagnosis and rollout setup.

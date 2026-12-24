@@ -96,6 +96,15 @@ func NewFacebookOAuth(appID, appSecret, redirectURL string) *FacebookOAuth {
 	}
 }
 
+// WithHTTPClient returns a copy using the given HTTP client for every Graph API
+// call. Test seam for stubbing the production endpoints, as on the Twitch and
+// Kick providers.
+func (f *FacebookOAuth) WithHTTPClient(client *http.Client) *FacebookOAuth {
+	copy := *f
+	copy.httpClient = client
+	return &copy
+}
+
 // WithRedirectURL returns a copy that redirects to redirectURL instead. Used
 // to point one deployment's OAuth flow at a second frontend origin whose
 // callback URI is registered separately with Meta.

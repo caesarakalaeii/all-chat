@@ -2,7 +2,7 @@
 
 ## Overview
 
-This package provides Prometheus metrics for the All-Chat platform following the observability strategy outlined in `/docs/OBSERVABILITY_STRATEGY.md`.
+This package provides the Prometheus metric recorders for All-Chat services; see `docs/architecture/04-OBSERVABILITY.md` for the observability overview and `deployments/k8s/monitoring/` for alert rules.
 
 ## Current Implementation Status
 
@@ -93,6 +93,8 @@ API Gateway metrics:
 - **WebSocket Connections**: Active connections, total attempts, duration
 - **Overlay Subscriptions**: Active subscriptions, lifecycle events
 - **Message Distribution**: Messages received/sent/dropped, delivery latency
+- **Delivery latency**: `gateway_message_delivery_latency_seconds` — Redis receipt to overlay WebSocket broadcast, for chat and event frames (not alerts)
+- **Pipeline latency**: `pipeline_end_to_end_latency_seconds` — `chat:raw` ingest to this broadcast, by platform; skipped when the frame carries no `ingested_at`, and for negative or over-5-minute values (clock skew and replays)
 - **HTTP Endpoints**: Request counts, duration
 
 ### Business Metrics
@@ -209,6 +211,6 @@ curl http://localhost:8085/metrics | grep listener_messages_received_total
 ## Support
 
 For questions or issues with metrics implementation:
-1. Review `/docs/OBSERVABILITY_STRATEGY.md` for full metric specifications
+1. Review `docs/architecture/04-OBSERVABILITY.md` for the metric reference
 2. Check existing implementations in `services/twitch-listener/`
 3. Refer to Prometheus best practices: https://prometheus.io/docs/practices/naming/

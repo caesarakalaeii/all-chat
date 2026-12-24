@@ -109,27 +109,32 @@ func (ec *EventCapture) shouldCaptureEvent(msg *models.UnifiedChatMessage) bool 
 	// published as treasure_chest), so it joins that category. like_aggregate is
 	// further gated per-message: only the window-final frame is captured (gate).
 	captureTypes := map[string]bool{
-		"subscription":        true,
-		"resubscription":      true,
-		"gift_subscription":   true,
-		"mystery_gift":        true,
-		"bits":                true,
-		"power_up":            true, // Bits Power-ups: bits spent (PR #1042)
-		"raid":                true,
-		"super_chat":          true,
-		"super_sticker":       true,
-		"new_sponsor":         true,
-		"member_milestone":    true,
-		"membership_gift":     true,
-		"follow":              true,
-		"gift":                true, // TikTok/Kick
-		"channel_points":      true,
-		"tiktok_subscription": true,
-		"super_fan_join":      true,
-		"super_fan_box":       true,
-		"treasure_chest":      true,
-		"share":               true,
-		"like_aggregate":      true,
+		"subscription":           true,
+		"resubscription":         true,
+		"gift_subscription":      true,
+		"mystery_gift":           true,
+		"bits":                   true,
+		"power_up":               true, // Bits Power-ups: bits spent (PR #1042)
+		"raid":                   true,
+		"super_chat":             true,
+		"super_sticker":          true,
+		"new_sponsor":            true,
+		"member_milestone":       true,
+		"membership_gift":        true,
+		"follow":                 true,
+		"gift":                   true, // TikTok/Kick
+		"channel_points":         true,
+		"tiktok_subscription":    true,
+		"super_fan_join":         true,
+		"super_fan_box":          true,
+		"treasure_chest":         true,
+		"share":                  true,
+		"like_aggregate":         true,
+		"kick_subscription":      true,
+		"kick_gift_subscription": true,
+		"kick_host":              true,
+		"kick_kicks":             true,
+		"kick_follow":            true,
 	}
 
 	return captureTypes[msg.Event.Type]
@@ -138,27 +143,32 @@ func (ec *EventCapture) shouldCaptureEvent(msg *models.UnifiedChatMessage) bool 
 // getEventCategory maps event types to leaderboard categories
 func (ec *EventCapture) getEventCategory(eventType string) string {
 	categories := map[string]string{
-		"subscription":        "subs",
-		"resubscription":      "subs",
-		"gift_subscription":   "gifts",
-		"mystery_gift":        "gifts",
-		"bits":                "bits",
-		"power_up":            "bits",
-		"raid":                "raids",
-		"super_chat":          "super_chats",
-		"super_sticker":       "super_chats",
-		"new_sponsor":         "memberships",
-		"member_milestone":    "memberships",
-		"super_fan_join":      "memberships",
-		"membership_gift":     "gifts",
-		"follow":              "follows",
-		"gift":                "gifts", // TikTok/Kick
-		"channel_points":      "points",
-		"tiktok_subscription": "subs",
-		"super_fan_box":       "treasure_chests",
-		"treasure_chest":      "treasure_chests",
-		"share":               "shares",
-		"like_aggregate":      "likes",
+		"subscription":           "subs",
+		"resubscription":         "subs",
+		"gift_subscription":      "gifts",
+		"mystery_gift":           "gifts",
+		"bits":                   "bits",
+		"power_up":               "bits",
+		"raid":                   "raids",
+		"super_chat":             "super_chats",
+		"super_sticker":          "super_chats",
+		"new_sponsor":            "memberships",
+		"member_milestone":       "memberships",
+		"super_fan_join":         "memberships",
+		"membership_gift":        "gifts",
+		"follow":                 "follows",
+		"gift":                   "gifts", // TikTok/Kick
+		"channel_points":         "points",
+		"tiktok_subscription":    "subs",
+		"super_fan_box":          "treasure_chests",
+		"treasure_chest":         "treasure_chests",
+		"share":                  "shares",
+		"like_aggregate":         "likes",
+		"kick_subscription":      "subs",
+		"kick_gift_subscription": "gifts",
+		"kick_host":              "raids",
+		"kick_kicks":             "gifts",
+		"kick_follow":            "follows",
 	}
 
 	if category, ok := categories[eventType]; ok {
@@ -204,6 +214,10 @@ const giftMembershipPriceUSD = 4.99
 // roughly 1.1 to 1.5 US cents depending on pack size and region. APPROXIMATE.
 const diamondPriceUSD = 0.013
 
+// kickPriceUSD is what a viewer pays for one KICK, Kick's gifting currency.
+// APPROXIMATE: packs sell at about one US cent per KICK before fees.
+const kickPriceUSD = 0.01
+
 // weightedGiftScore prices a gifts-category event in estimated USD of viewer
 // spend. Unknown sub tiers fall back to the Tier-1 price rather than scoring 0.
 func weightedGiftScore(event *models.EventInfo) float64 {
@@ -213,7 +227,8 @@ func weightedGiftScore(event *models.EventInfo) float64 {
 	}
 
 	switch {
-	case event.Type == "gift_subscription" || event.Type == "mystery_gift":
+	case event.Type == "gift_subscription" || event.Type == "mystery_gift" || event.Type == "kick_gift_subscription":
+		// Kick gift subs carry no tier, so they take the Tier-1 price below.
 		tier, _ := event.Metadata["tier"].(string)
 		price, ok := giftSubPriceUSD[tier]
 		if !ok {
@@ -225,6 +240,8 @@ func weightedGiftScore(event *models.EventInfo) float64 {
 		return count * giftMembershipPriceUSD
 	case event.Value != nil && event.Value.Currency == "diamonds":
 		return event.Value.Amount * diamondPriceUSD
+	case event.Value != nil && event.Value.Currency == "kicks":
+		return event.Value.Amount * kickPriceUSD
 	default:
 		// A gift with no known price (e.g. a platform added later) still ranks, by count.
 		return count
@@ -258,6 +275,23 @@ const MetadataKeyPrefix = "session:leaderboard:meta:"
 // (HINCRBYFLOAT) whose sorted-set score measures something else (weighted USD
 // for gifts). The credit roll displays the raw total and sorts by the score.
 const RawTotalKeyPrefix = "session:leaderboard:raw:"
+
+// countEventScript bumps the session's event_count and last_event_at, but only
+// if the hash still holds a session_id. As plain pipeline commands these two
+// writes recreated a session hash that the gateway's EndSession had just
+// deleted, leaving a key with no session_id and no TTL at all. The gateway then
+// read that key as an active session and never started another one for the
+// overlay, so the credit roll served the last completed session forever.
+//
+// A vanished session is normal (the stream ended mid-flight), not an error.
+var countEventScript = redis.NewScript(`
+if redis.call("HEXISTS", KEYS[1], "session_id") == 0 then
+  return 0
+end
+redis.call("HINCRBY", KEYS[1], "event_count", 1)
+redis.call("HSET", KEYS[1], "last_event_at", ARGV[1])
+return 1
+`)
 
 // storeEvent stores event in appropriate Redis leaderboard
 func (ec *EventCapture) storeEvent(ctx context.Context, sessionID string, msg *models.UnifiedChatMessage) error {
@@ -324,11 +358,6 @@ func (ec *EventCapture) storeEvent(ctx context.Context, sessionID string, msg *m
 	pipe.HSet(ctx, metadataKey, memberKey, string(metaJSON))
 	pipe.Expire(ctx, metadataKey, LeaderboardTTL)
 
-	// Increment session counters
-	sessionKey := SessionKeyPrefix + msg.OverlayID
-	pipe.HIncrBy(ctx, sessionKey, "event_count", 1)
-	pipe.HSet(ctx, sessionKey, "last_event_at", msg.Timestamp.Format(time.RFC3339))
-
 	// For complex events (raids, mystery gifts), store full event details
 	if msg.Event.Type == "raid" || msg.Event.Type == "mystery_gift" {
 		eventKey := fmt.Sprintf("%s%s:%s", EventKeyPrefix, sessionID, msg.ID)
@@ -342,6 +371,13 @@ func (ec *EventCapture) storeEvent(ctx context.Context, sessionID string, msg *m
 	_, err = pipe.Exec(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to store event: %w", err)
+	}
+
+	sessionKey := SessionKeyPrefix + msg.OverlayID
+	if err := countEventScript.Run(
+		ctx, ec.redis, []string{sessionKey}, msg.Timestamp.Format(time.RFC3339),
+	).Err(); err != nil {
+		return fmt.Errorf("failed to count event on session: %w", err)
 	}
 
 	ec.logger.Debug("Captured event for session",

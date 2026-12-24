@@ -2,9 +2,10 @@
 
 **Date**: 2026-10-19
 **Status**: Accepted
+**Revised**: 2026-11-20 (French and Spanish added, open to everyone like German)
 **Deciders**: caesarakalaeii
 
-## Context and Problem Statement
+## Context
 
 ADR-0066 put the language picker on `/settings` only, behind the `ui_languages`
 feature gate, which share-service checks on `GET /api/v1/ui-languages` for the
@@ -17,13 +18,11 @@ Server Component. In practice the page body is `HomeClient` and its sections,
 which read copy through `useTranslations()`, so they re-render in the chosen
 language like any other client surface.
 
-## Decision Drivers
+Constraints: a visitor should be able to read the homepage in German before signing in;
+one answer to "who may pick German", not one per surface; locale still never enters the
+URL, and nothing reads request state (ADR-0066).
 
-- A visitor should be able to read the homepage in German before signing in.
-- One answer to "who may pick German", not one per surface.
-- Locale still never enters the URL, and nothing reads request state (ADR-0066).
-
-## Considered Options
+## Considered options
 
 1. **A switch in the homepage nav, not gated, with German opened to everyone by
    turning off `early_access` on the `ui_languages` gate (chosen).**
@@ -33,13 +32,15 @@ language like any other client surface.
 3. A switch that is not gated on the homepage while the gate stays beta-only.
    The homepage and `/settings` would then disagree on who may pick German.
 
-## Decision Outcome
+## Decision
 
 Option 1.
 
-- `components/home/LanguageToggle.tsx` renders one button per entry in
-  `SUPPORTED_LOCALES` at the right end of the lanes nav, and calls
-  `chooseLocale()` like the settings card. It makes no request. Below 480px the
+- `components/home/LanguageToggle.tsx` renders a native `<select>` with one
+  option per entry in `SUPPORTED_LOCALES` (German, French, Spanish next to
+  English) at the right end of the lanes nav, and calls `chooseLocale()` like
+  the settings card. It was a row of buttons while there were two languages; a
+  closed select stays one code wide, which the 360px nav row needs. It makes no request. Below 480px the
   nav's "themes" link is hidden to make room; `/docs` links to it.
 - The `ui_languages` gate is flipped to `early_access=FALSE` in the admin UI,
   so the `/settings` card offers German to every signed-in user too.
@@ -54,7 +55,7 @@ Option 1.
 - Neutral: the parts ADR-0066 lists as English stay English: `metadata`, the
   JSON-LD, Server Components and `legal.*`.
 
-## Related Decisions
+## Related
 
 - [ADR-0066](./0066-client-side-ui-locale-selection.md): per-browser locale
   choice, the `ui_languages` gate. This record amends where the picker lives

@@ -48,6 +48,10 @@ var (
 	// ErrKickForbidden indicates the token lacks the moderation scope or the user is
 	// not a moderator of the channel (HTTP 403) — surfaced as a re-consent prompt.
 	ErrKickForbidden = errors.New("kick: forbidden (missing scope or not a moderator)")
+	// ErrKickRateLimited indicates Kick answered 429: too many requests, not a permission
+	// problem. Surfaced as its own sentinel so the caller reports a 429 rather than
+	// sending the streamer round a re-consent that cannot help.
+	ErrKickRateLimited = errors.New("kick: rate limited")
 )
 
 const defaultKickBaseURL = "https://api.kick.com/public/v1"
@@ -144,12 +148,80 @@ func kickIDs(broadcasterID, targetUserID string) (int, int, error) {
 	return bID, uID, nil
 }
 
-// do issues a Kick request and maps the status to an error. 2xx is success; 401/403
+// kickCategoryID parses a category id to the integer Kick's API expects. A non-numeric
+// value is a clear error rather than a silent malformed request (same rule as kickIDs).
+func kickCategoryID(categoryID string) (int, error) {
+	id, err := strconv.Atoi(categoryID)
+	if err != nil {
+		return 0, fmt.Errorf("kick: non-numeric category id %q: %w", categoryID, err)
+	}
+	return id, nil
+}
+
+// UpdateChannel edits the channel's stream info (stream_title, category_id).
+// PATCH /channels — scope channel:write. Requires the BROADCASTER's own token (ADR-0095):
+// Kick has no delegated channel-editing path. Nil fields are omitted so a partial update
+// cannot blank a value the caller left alone.
+//
+// Kick's PATCH also accepts a tags array; All-Chat deliberately does not send it in v1 —
+// excluding tags from Kick is a product narrowing, not a platform limitation — so no field
+// for it exists here to be set by accident.
+func (k *KickClient) UpdateChannel(ctx context.Context, token, broadcasterID string, title, categoryID *string) error {
+	bID, err := strconv.Atoi(broadcasterID)
+	if err != nil {
+		return fmt.Errorf("kick: non-numeric broadcaster id %q: %w", broadcasterID, err)
+	}
+	data := map[string]any{"broadcaster_user_id": bID}
+	if title != nil {
+		data["stream_title"] = *title
+	}
+	if categoryID != nil {
+		id, err := kickCategoryID(*categoryID)
+		if err != nil {
+			return err
+		}
+		data["category_id"] = id
+	}
+	body, err := json.Marshal(data)
+	if err != nil {
+		return fmt.Errorf("kick: marshal channel update: %w", err)
+	}
+	_, err = k.doJSON(ctx, http.MethodPatch, "/channels", token, body)
+	return err
+}
+
+// GetChannel reads the channel's current stream_title/category by numeric broadcaster id.
+// GET /channels?broadcaster_user_id= — scope channel:read.
+func (k *KickClient) GetChannel(ctx context.Context, token, broadcasterID string) (json.RawMessage, error) {
+	bID, err := strconv.Atoi(broadcasterID)
+	if err != nil {
+		return nil, fmt.Errorf("kick: non-numeric broadcaster id %q: %w", broadcasterID, err)
+	}
+	q := url.Values{"broadcaster_user_id": {strconv.Itoa(bID)}}
+	return k.doJSON(ctx, http.MethodGet, "/channels?"+q.Encode(), token, nil)
+}
+
+// SearchCategories resolves a typed name to category ids.
+// GET /categories?q= — scope channel:read.
+func (k *KickClient) SearchCategories(ctx context.Context, token, query string) (json.RawMessage, error) {
+	q := url.Values{"q": {query}}
+	return k.doJSON(ctx, http.MethodGet, "/categories?"+q.Encode(), token, nil)
+}
+
+// do issues a Kick request and maps the status to an error. 2xx is success; 401/403/429
 // map to the sentinels; other codes return a descriptive error with the body.
 func (k *KickClient) do(ctx context.Context, method, path, token string, body []byte) error {
+	_, err := k.doJSON(ctx, method, path, token, body)
+	return err
+}
+
+// doJSON issues a Kick request, maps the status to an error, and returns the decoded 2xx
+// body (nil for an empty body). The channel-info endpoints need response bodies — the
+// moderation writes never did — so the status mapping lives here, shared with `do`.
+func (k *KickClient) doJSON(ctx context.Context, method, path, token string, body []byte) (json.RawMessage, error) {
 	req, err := http.NewRequestWithContext(ctx, method, k.baseURL+path, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("kick: build request: %w", err)
+		return nil, fmt.Errorf("kick: build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
@@ -157,20 +229,26 @@ func (k *KickClient) do(ctx context.Context, method, path, token string, body []
 
 	resp, err := k.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("kick: request failed: %w", err)
+		return nil, fmt.Errorf("kick: request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return nil
+		var payload json.RawMessage
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil && err != io.EOF {
+			return nil, fmt.Errorf("kick: decode response: %w", err)
+		}
+		return payload, nil
 	}
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
-		return ErrKickUnauthorized
+		return nil, ErrKickUnauthorized
 	case http.StatusForbidden:
-		return ErrKickForbidden
+		return nil, ErrKickForbidden
+	case http.StatusTooManyRequests:
+		return nil, ErrKickRateLimited
 	default:
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("kick: api returned %s: %s", strconv.Itoa(resp.StatusCode), string(snippet))
+		return nil, fmt.Errorf("kick: api returned %s: %s", strconv.Itoa(resp.StatusCode), string(snippet))
 	}
 }

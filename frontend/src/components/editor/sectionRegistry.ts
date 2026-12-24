@@ -295,6 +295,10 @@ export const EDITOR_SECTIONS: EditorSection[] = [
       { label: 'Avatar size', keywords: 'profile picture' },
       { label: 'Badge size', keywords: 'mod sub vip' },
       { label: 'Emote scale', keywords: '7tv bttv ffz size big' },
+      {
+        label: 'Overall size',
+        keywords: 'scale zoom bigger larger small text readable 4k browser source',
+      },
     ],
   },
   {
@@ -360,6 +364,11 @@ export const EDITOR_SECTIONS: EditorSection[] = [
         anchorId: 'feedAnchor',
       },
       {
+        label: 'Show AutoMod holds',
+        keywords: 'twitch automod hold held pending approve deny moderation inline',
+        anchorId: 'showAutoModHolds',
+      },
+      {
         label: 'Entry Animation',
         keywords: 'animation animate fly slide bounce pop flip swoosh blur appear motion effect',
         anchorId: 'entryAnimation',
@@ -385,6 +394,10 @@ export const EDITOR_SECTIONS: EditorSection[] = [
     entries: [
       { label: 'Blocked usernames', keywords: 'banned users block ignore mute bot' },
       { label: 'Blocked keywords', keywords: 'banned words filter profanity swear' },
+      {
+        label: 'When a keyword matches',
+        keywords: 'mask hide censor star asterisk blocked keyword action',
+      },
       { label: 'Hide bot commands (!)', keywords: 'exclamation prefix commands nightbot' },
       // Label duplicated from FilterGroup's SAY_HI_TOGGLE_LABEL rather than
       // imported: this registry is plain data with no component imports, and

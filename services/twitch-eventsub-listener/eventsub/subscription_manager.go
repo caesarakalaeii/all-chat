@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/caesar/all-chat/services/twitch-eventsub-listener/channels"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"go.uber.org/zap"
@@ -839,7 +840,20 @@ func (sm *SubscriptionManager) GetActiveSubscriptions() []string {
 	return broadcasters
 }
 
-// GetUserIDByLogin resolves a Twitch username (login) to a user ID
+// statusIsLoginVerdict reports whether a non-200 answer to a user lookup is Helix rejecting the
+// request for that login. Get Users documents 400 for malformed input and nothing per login
+// beyond that and a 404. Every other status (401, 403, 408, 429, 5xx) is about our app or about
+// load and holds for every login, so the channel manager pauses all resolves on it; counted as a
+// verdict, a global 403 would pin every channel for an hour. A rejection of one login must not be
+// among those, or a single bad source would re-arm the pause every window and starve every login
+// sorted after it.
+func statusIsLoginVerdict(status int) bool {
+	return status == http.StatusBadRequest || status == http.StatusNotFound
+}
+
+// GetUserIDByLogin resolves a Twitch username (login) to a user ID. The error wraps
+// channels.ErrUserNotFound when Helix gave a verdict on the login: no user has it, or the request
+// for it was rejected (statusIsLoginVerdict).
 func (sm *SubscriptionManager) GetUserIDByLogin(ctx context.Context, login string) (string, error) {
 	// Get access token
 	token, err := sm.getAccessToken(ctx)
@@ -847,9 +861,11 @@ func (sm *SubscriptionManager) GetUserIDByLogin(ctx context.Context, login strin
 		return "", fmt.Errorf("failed to get access token: %w", err)
 	}
 
-	// Call Twitch Helix API to get user by login
-	url := fmt.Sprintf("https://api.twitch.tv/helix/users?login=%s", login)
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	// Escaped so that whatever is stored as a login reaches Helix as one query value: a login
+	// Twitch could never have issued then comes back as a 400 for that login, where unescaped it
+	// could fail before the request is sent and pass for an outage.
+	usersURL := "https://api.twitch.tv/helix/users?login=" + url.QueryEscape(login)
+	req, err := http.NewRequestWithContext(ctx, "GET", usersURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to create request: %w", err)
 	}
@@ -865,7 +881,11 @@ func (sm *SubscriptionManager) GetUserIDByLogin(ctx context.Context, login strin
 
 	if resp.StatusCode != http.StatusOK {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(bodyBytes))
+		statusErr := fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(bodyBytes))
+		if statusIsLoginVerdict(resp.StatusCode) {
+			return "", fmt.Errorf("%w: %s: %w", channels.ErrUserNotFound, login, statusErr)
+		}
+		return "", statusErr
 	}
 
 	var result struct {
@@ -880,7 +900,7 @@ func (sm *SubscriptionManager) GetUserIDByLogin(ctx context.Context, login strin
 	}
 
 	if len(result.Data) == 0 {
-		return "", fmt.Errorf("user not found: %s", login)
+		return "", fmt.Errorf("%w: %s", channels.ErrUserNotFound, login)
 	}
 
 	return result.Data[0].ID, nil

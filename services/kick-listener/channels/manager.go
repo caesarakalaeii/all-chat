@@ -87,7 +87,7 @@ type Manager struct {
 	// Coordinator integration
 	assignedSourceIDs       map[string]bool                    // From coordinator
 	demandedSourceIDs       map[string]listener.DemandedSource // nil = no demand filtering
-	filteredAssignmentCount int                                // Number of assigned sources that have database channels
+	filteredAssignmentCount int                                // Channels this pod leads and must be subscribed to
 	migrationMu             sync.RWMutex                       // Protects migration state
 	firstMessageChan        map[int]chan struct{}              // Per-chatroom first message signal (key: chatroom ID)
 
@@ -450,22 +450,15 @@ func (m *Manager) syncChannels() error {
 		desiredChannels[slug] = plan.channel
 	}
 
-	// Count only channels that have a valid chatroom ID — these are the ones the
-	// subscription loop will actually subscribe to. Channels whose chatroom ID
-	// lookup failed (API error or unknown slug) are skipped in the loop below and
-	// must not inflate the expected subscription count used by the readiness probe.
-	validChannelCount := 0
-	for _, tc := range desiredChannels {
-		if tc.ChatroomID != 0 {
-			validChannelCount++
-		}
-	}
-
 	m.subsMu.Lock()
 	defer m.subsMu.Unlock()
 
-	// Store filtered count for readiness probe
-	m.filteredAssignmentCount = validChannelCount
+	// Readiness target: channels with a valid chatroom ID whose leadership lease this
+	// pod holds, i.e. exactly what the loop below subscribes to. Channels with a failed
+	// chatroom ID lookup are skipped, and channels led by a peer replica are that peer's
+	// job — counting those made every replica report not-ready forever once the
+	// coordinator split the work (AllChatPodMostlyNotReady).
+	ledChannelCount := 0
 
 	// Unsubscribe from channels no longer active
 	for slug, ch := range m.subscriptions {
@@ -508,6 +501,7 @@ func (m *Manager) syncChannels() error {
 		}
 
 		if existing, exists := m.subscriptions[slug]; exists {
+			ledChannelCount++
 			delete(m.chatroomIndex, existing.ChatroomID)
 			existing.ChatroomID = desired.ChatroomID
 			existing.OverlayIDs = desired.OverlayIDs
@@ -547,6 +541,10 @@ func (m *Manager) syncChannels() error {
 			}
 		}
 
+		// Counted before the subscribe attempt so that a pod holding a lease it has
+		// not managed to subscribe for still reports not-ready.
+		ledChannelCount++
+
 		m.logger.Info("Subscribing to channel",
 			zap.String("channel", slug),
 			zap.Int("chatroom_id", desired.ChatroomID),
@@ -568,6 +566,7 @@ func (m *Manager) syncChannels() error {
 					zap.Error(err),
 				)
 				m.releaseLeadership(slug)
+				ledChannelCount--
 				continue
 			}
 		} else {
@@ -578,6 +577,7 @@ func (m *Manager) syncChannels() error {
 					zap.Error(err),
 				)
 				m.releaseLeadership(slug)
+				ledChannelCount--
 				continue
 			}
 		}
@@ -604,10 +604,13 @@ func (m *Manager) syncChannels() error {
 		}
 	}
 
+	m.filteredAssignmentCount = ledChannelCount
+
 	metrics.SetActiveSubscriptions(len(m.subscriptions))
 
 	m.logger.Info("Channel sync completed",
 		zap.Int("active_subscriptions", len(m.subscriptions)),
+		zap.Int("led_channels", ledChannelCount),
 	)
 
 	return nil
@@ -850,8 +853,9 @@ func (m *Manager) GetAssignmentCount() int {
 	return len(m.assignedSourceIDs)
 }
 
-// GetFilteredAssignmentCount returns the number of assigned sources that have database channels
-// Used by readiness probe to check if all filtered assigned sources are subscribed
+// GetFilteredAssignmentCount returns how many demanded channels this pod holds the
+// leadership lease for. Used by the readiness probe as the target subscription count;
+// channels led by a peer replica are excluded because this pod never subscribes to them.
 func (m *Manager) GetFilteredAssignmentCount() int {
 	m.subsMu.RLock()
 	defer m.subsMu.RUnlock()
@@ -948,11 +952,11 @@ func (m *Manager) reconcileDemand() {
 	}
 
 	// Keep filteredAssignmentCount in sync with the post-demand subscription count.
-	// syncChannels sets filteredAssignmentCount to the number of channels with valid
-	// chatroom IDs, but when demand filtering removes subscriptions that count becomes
-	// stale. The readiness probe compares subscriptionCount < filteredAssignmentCount
-	// to detect "still connecting" state; if filteredAssignmentCount is never updated
-	// here the probe returns 503 indefinitely whenever all channels lose demand.
+	// syncChannels sets it to the channels this pod leads, but demand loss drops
+	// subscriptions between syncs. The readiness probe compares
+	// subscriptionCount < filteredAssignmentCount to detect "still connecting"; if
+	// the count is never updated here the probe returns 503 until the next sync
+	// whenever channels lose demand.
 	m.filteredAssignmentCount = len(m.subscriptions)
 }
 

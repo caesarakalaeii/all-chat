@@ -17,6 +17,7 @@ All-Chat is a **cloud-native microservices platform** for aggregating and displa
 - 🚧 Beta only: Owncast (ADR-0058, instance URL as channel) | GoodGame (chat websocket, channel key) | Picarto (ADR-0059, unofficial pop-out websocket) | Facebook (ADR-0060, Graph API polling + moderation write path) | Instagram (ADR-0062, Graph API live_comments polling, read-only). The listeners are deployed and the backend is shared, but the frontend offers these platforms only on `beta.allch.at` (`frontend/src/lib/platform-availability.ts`); allch.at hides them. Adding a source is still limited by the ADR-0008 `platform_*` gate (seeded `is_premium=TRUE`, migrations 091-094 and 096; beta testers are granted premium). The gate also honours `early_access` (ADR-0020, beta testers and ambassadors only): keep `platform_facebook` and `platform_instagram` on early access until Meta App Review passes, since until then only Meta app testers can connect. Release to production by removing the platform from `platform-availability.ts`, then flip its gate via the feature-gate admin endpoint to open it beyond premium.
 - 🚧 Early access: Altstream (ADR-0082, official public SSE chat API, read-only). Offered on every host, but on allch.at only to early-access users (beta testers and ambassadors), via `EARLY_ACCESS_PLATFORMS` in `platform-availability.ts`; adding a source is limited by the `platform_altstream` gate, seeded `early_access=TRUE`, `is_premium=FALSE` (migration 117). The listener runs from `:main`. Release by removing `altstream` from `EARLY_ACCESS_PLATFORMS`, then turning `early_access` off on the gate in `/admin/features`.
 - ✅ Alerts overlays (ADR-0070, ADR-0075) and the alerts editor (ADR-0071), including custom HTML/CSS/JS and KLIPY GIF search, are free for everyone on every host: the `alerts_overlay` and `alerts_editor` gates were opened on 2026-11-15. Uploading your own images, GIFs and sounds stays premium through the `media_upload` gate (migration 128) on media-service's presign.
+- ✅ Kick events (ADR-0094) reach chat overlays (per-overlay toggles) and alerts overlays (own alert profiles): subscriptions, gifted subs and hosts from Kick's undocumented realtime feed, follows and KICKs gifts from Kick's official webhooks (`POST /webhooks/kick` on kick-listener, subscribed per Kick source with an app token; needs `KICK_CLIENT_ID`/`KICK_CLIENT_SECRET` and the webhook URL set in the Kick developer dashboard).
 - ✅ Chat commands `/commands` (ADR-0079, ADR-0080, ADR-0081) are free for everyone on every host: the `chat_commands` gate was opened on 2026-11-15. Replies and timers in YouTube chat stay premium (checked per send on the owner's premium), and connecting your own bot account is limited by the `custom_chat_bot` premium gate (early access off).
 - 🚧 Beta only (overlay kinds): Goal and List overlays (ADR-0072). The same `platform-availability.ts` list hides them outside `beta.allch.at`: the create-overlay kind picker, the onboarding "Optional: go further" entries and the `/upgrade` rows. Existing overlays of these kinds still render in OBS (`/overlay/[id]`) and open in the editor on any host, and creating one is still limited by the `goal_overlay` / `list_overlay` premium gates. Release to production by removing the kind from `BETA_ONLY_OVERLAY_KINDS` in `platform-availability.ts`.
 
@@ -43,9 +44,7 @@ cd frontend && npm run dev  # Start frontend
 
 **First Time Setup**: See [GETTING_STARTED.md](./docs/GETTING_STARTED.md) for complete onboarding guide.
 
-**Frontend Development**: See [FRONTEND_QUICK_START.md](./docs/frontend/FRONTEND_QUICK_START.md) for minimal backend setup (30 seconds).
-  - **All-in-one**: `make frontend-quick` (starts services, seeds data, verifies setup)
-  - **Full docs**: [FRONTEND_DEV_SETUP.md](./docs/frontend/FRONTEND_DEV_SETUP.md)
+**Frontend Development**: See [FRONTEND_QUICK_START.md](./docs/frontend/FRONTEND_QUICK_START.md) for minimal backend setup. All-in-one: `make frontend-quick` (starts services, seeds data, verifies setup).
 
 ---
 
@@ -55,50 +54,27 @@ cd frontend && npm run dev  # Start frontend
 
 **Need to...**
 
-| Task | Guide | Lines |
-|------|-------|-------|
-| Build or change any frontend UI | [DESIGN_SYSTEM.md](./frontend/DESIGN_SYSTEM.md) (skill: `shadcn-ui`) | ~250 |
-| Add support for a new platform | [QUICK-REF-ADD-PLATFORM.md](./docs/llm-guides/QUICK-REF-ADD-PLATFORM.md) | ~150 |
-| Debug YouTube quota issues | [QUICK-REF-DEBUG-QUOTA.md](./docs/llm-guides/QUICK-REF-DEBUG-QUOTA.md) | ~200 |
-| Add a new HTTP endpoint | [QUICK-REF-ADD-ENDPOINT.md](./docs/llm-guides/QUICK-REF-ADD-ENDPOINT.md) | ~100 |
-| Perform security audit | [QUICK-REF-SECURITY-AUDIT.md](./docs/llm-guides/QUICK-REF-SECURITY-AUDIT.md) | ~150 |
-| Scale services or infrastructure | [QUICK-REF-SCALING.md](./docs/llm-guides/QUICK-REF-SCALING.md) | ~150 |
-| Create database migration | [QUICK-REF-DATABASE-MIGRATION.md](./docs/llm-guides/QUICK-REF-DATABASE-MIGRATION.md) | ~100 |
-| Debug Kubernetes issues | [QUICK-REF-KUBERNETES-DEBUG.md](./docs/llm-guides/QUICK-REF-KUBERNETES-DEBUG.md) | ~150 |
-| Inspect Redis Streams/Pub/Sub | [QUICK-REF-REDIS-OPERATIONS.md](./docs/llm-guides/QUICK-REF-REDIS-OPERATIONS.md) | ~100 |
+|Task|Guide|
+|---|---|
+|Build or change any frontend UI|[DESIGN_SYSTEM.md](./frontend/DESIGN_SYSTEM.md) (skill: `shadcn-ui`)|
+|Add support for a new platform|[QUICK-REF-ADD-PLATFORM.md](./docs/llm-guides/QUICK-REF-ADD-PLATFORM.md)|
+|Debug YouTube quota issues|[QUICK-REF-DEBUG-QUOTA.md](./docs/llm-guides/QUICK-REF-DEBUG-QUOTA.md)|
+|Add a new HTTP endpoint|[QUICK-REF-ADD-ENDPOINT.md](./docs/llm-guides/QUICK-REF-ADD-ENDPOINT.md)|
+|Perform security audit|[QUICK-REF-SECURITY-AUDIT.md](./docs/llm-guides/QUICK-REF-SECURITY-AUDIT.md)|
+|Scale services or infrastructure|[QUICK-REF-SCALING.md](./docs/llm-guides/QUICK-REF-SCALING.md)|
+|Create database migration|[QUICK-REF-DATABASE-MIGRATION.md](./docs/llm-guides/QUICK-REF-DATABASE-MIGRATION.md)|
+|Debug Kubernetes issues|[QUICK-REF-KUBERNETES-DEBUG.md](./docs/llm-guides/QUICK-REF-KUBERNETES-DEBUG.md)|
+|Inspect Redis Streams/Pub/Sub|[QUICK-REF-REDIS-OPERATIONS.md](./docs/llm-guides/QUICK-REF-REDIS-OPERATIONS.md)|
 
 ### Troubleshooting
 
-**Having issues?** Start with the decision tree:
-
-→ [Troubleshooting Decision Tree](./docs/troubleshooting/decision-tree.md) - High-level triage for all common issues
-
-**Detailed troubleshooting guides** (created as needed):
-- [build-errors.md](./docs/troubleshooting/build-errors.md) - Go compilation, Docker build, startup failures
-- [connection-errors.md](./docs/troubleshooting/connection-errors.md) - PostgreSQL, Redis connection issues
-- [youtube-quota-exceeded.md](./docs/troubleshooting/youtube-quota-exceeded.md) - Quota state machine, recovery procedures
-- [twitch-irc-issues.md](./docs/troubleshooting/twitch-irc-issues.md) - IRC connection, channel join, message parsing
-- [websocket-disconnects.md](./docs/troubleshooting/websocket-disconnects.md) - API Gateway WebSocket issues
+Start with the [decision tree](./docs/troubleshooting/decision-tree.md); it links the specific guides in `docs/troubleshooting/` (build errors, connection errors, WebSocket disconnects, YouTube). Operational procedures are in `docs/runbooks/`.
 
 ### Architecture & Design Decisions
 
-**Understand the system**:
-- [Architecture Overview](./docs/architecture/00-OVERVIEW.md) - High-level design, service map
-- [Data Flow](./docs/architecture/01-DATA-FLOW.md) - Message processing pipeline
-- [Deployment](./docs/architecture/02-DEPLOYMENT.md) - Kubernetes architecture
-- [Scaling](./docs/architecture/03-SCALING.md) - Performance and scalability
-- [Observability](./docs/architecture/04-OBSERVABILITY.md) - Metrics, logging, tracing
-- [Security](./docs/architecture/05-SECURITY.md) - Security architecture
-
-**Understand WHY decisions were made**:
-- [ADR Index](./docs/adr/README.md) - Architecture Decision Records
-  - ADR-0001: Standard Go Layout (not hexagonal)
-  - ADR-0002: Redis Streams + Pub/Sub hybrid
-  - ADR-0003: CloudNativePG for PostgreSQL
-  - ADR-0004: No ports/adapters abstraction
-  - ADR-0005: React + Next.js frontend
-  - ADR-0006: YouTube quota reserve-confirm-rollback
-  - ADR-0007: Leadership rebalancing for auto-scaling
+- [docs/README.md](./docs/README.md) - index of all docs
+- Architecture: [Overview](./docs/architecture/00-OVERVIEW.md), [Data Flow](./docs/architecture/01-DATA-FLOW.md), [Deployment](./docs/architecture/02-DEPLOYMENT.md), [Scaling](./docs/architecture/03-SCALING.md), [Observability](./docs/architecture/04-OBSERVABILITY.md), [Security](./docs/architecture/05-SECURITY.md)
+- [ADR Index](./docs/adr/README.md) - Architecture Decision Records: why each design was chosen and how it is implemented today
 
 ### Service Documentation
 
@@ -111,7 +87,7 @@ Each service has a detailed README:
 - [youtube-listener](./services/youtube-listener/README.md) - Data API/gRPC chat for premium official-API mode only: opted-in, owner-verified channels (unlisted + members-only streams), claimed away from innertube (ADR-0065)
 - [youtube-listener-innertube](./services/youtube-listener-innertube/README.md) - InnerTube API polling (quota-free chat ingestion for every unclaimed channel, pinned stream links for unlisted streams; optional subscriber-alert polling spends accounted Data API units)
 - [youtube-quota-monitor](./services/youtube-quota-monitor/README.md) - Reads the shared YouTube quota table; exports the quota metric + publishes `quota:alerts` for the discord-bot (ADR-0023)
-- [kick-listener](./services/kick-listener/README.md) - Kick realtime client: Centrifugo (pooled, ≤100 chatrooms per connection) or Pusher, chosen by Kick at startup (ADR-0077)
+- [kick-listener](./services/kick-listener/README.md) - Kick realtime client: Centrifugo (pooled, ≤100 channels per connection, two per chatroom) or Pusher, chosen by Kick at startup (ADR-0077); publishes chat plus Kick events from the feed and from Kick's official webhooks (ADR-0094)
 - [tiktok-listener](./services/tiktok-listener/README.md) - Unofficial TikTok Live library
 - [tiktok-signer](./services/tiktok-signer/README.md) - Self-hosted TikTok webcast signing (X-Bogus/X-Gnarly via TikTok's own SDK in a headless browser; replaces Euler Stream, ADR-0052)
 - [tiktok-relay](./services/tiktok-relay/README.md) - US-region relay for TikTok's live lookup by handle (Cloud Run, not in the cluster); used by tiktok-listener for accounts that only resolve from the US
@@ -128,7 +104,7 @@ Each service has a detailed README:
 - [overlay-manager](./services/overlay-manager/README.md) - Overlay CRUD, source configuration
 - [source-manager](./services/source-manager/README.md) - Leader election, active source registry
 - share-service — Shareable overlay links; admin premium/beta-tester/ambassador role grants + feature gates; public ambassador showcase (ADR-0041); localization contributor tool `/translate` + admin review/export (ADR-0063); UI language gate probe `GET /api/v1/ui-languages` (ADR-0066) (`services/share-service/`, no README yet)
-- [moderation-service](./services/moderation-service/README.md) - Cross-platform chat moderation write-path (delete/timeout/ban, ADR-0017)
+- [moderation-service](./services/moderation-service/README.md) - Cross-platform chat moderation write-path (delete/timeout/ban, ADR-0017), owner-only approve/deny of Twitch AutoMod holds (ADR-0054), and stream info editing (title/category with the streamer's credential, ADR-0095)
 - [payment-service](./services/payment-service/README.md) - Patreon premium entitlements; writes users.is_premium (streamer, ADR-0018) + viewers.is_premium (viewer split, ADR-0019)
 - [token-refresh-service](./services/token-refresh-service/README.md) - OAuth token refresh
 - [discord-bot](./services/discord-bot/README.md) - TypeScript Discord bot (community ops, not a listener)
@@ -137,27 +113,26 @@ Each service has a detailed README:
 
 ### Development Guides
 
-- [GETTING_STARTED.md](./docs/GETTING_STARTED.md) - Complete navigation guide for LLM agents
+- [GETTING_STARTED.md](./docs/GETTING_STARTED.md) - Local setup and where to read next
 - [CONTRIBUTING.md](./CONTRIBUTING.md) - Pull request process, code review guidelines
-- [Testing Guide](./docs/TESTING_COMPREHENSIVE.md) - Unit, integration, E2E tests
+- [Testing](./docs/TESTING.md) - Test targets and CI workflows
 - [Accessibility](./docs/ACCESSIBILITY.md) - WCAG 2.2 AA scope, CI gates (shrink-only ratchets), contracts for new UI code
-- [Frontend i18n](./docs/frontend/I18N.md) - the UI string catalog (English, German): how to add a string, placeholder syntax, how a locale is chosen and what stays English, why there is no provider and no locale in the URL
-- [Agent UI verification](./docs/frontend/AGENT_UI_VERIFICATION.md) - the screenshot ritual and pixel-baseline gate every UI change must pass before "done"; [Onlook pilot](./docs/frontend/ONLOOK_PILOT.md) for visual editing
+- [Frontend i18n](./docs/frontend/I18N.md) - the UI string catalog (English, German, French, Spanish): how to add a string, placeholder syntax, how a locale is chosen and what stays English, why there is no provider and no locale in the URL
+- [Agent UI verification](./docs/frontend/AGENT_UI_VERIFICATION.md) - the screenshot ritual and pixel-baseline gate every UI change must pass before "done"
 - [Design System](./frontend/DESIGN_SYSTEM.md) - shadcn primitives, design tokens, and the CI gates that keep the UI consistent (ADR-0056). Agents: use the `shadcn-ui` skill
 
 ---
 
 ## Documentation Conventions
 
-Keep documentation from rotting. The repo root repeatedly accumulated stale, point-in-time docs; these rules exist to stop that recurring. **There are no point-in-time docs anywhere under docs/.** The ban is on the pattern, not on a directory: it applies to the whole tree, including `docs/` and its subdirectories, `services/*/`, and `.github/`.
+Keep documentation from rotting. **There are no point-in-time docs anywhere in the tree** (`docs/`, `services/*/`, `.github/`, the root). The repo has twice accumulated thousands of lines of them and had to be cleaned out; recover anything deleted from git history.
 
-**The repo root holds only three markdown docs:** `README.md`, `CLAUDE.md`, and `CONTRIBUTING.md`. Everything else lives under `docs/` (`docs/GETTING_STARTED.md`, `docs/frontend/`, `docs/security/`, `docs/adr/`, `docs/architecture/`, and so on). Do **not** add new markdown files to the repo root, and never add point-in-time documents anywhere:
-
-- No `*-FIX-SUMMARY.md`, `*_IMPLEMENTATION.md`, `*-CHECKLIST.md`, `*_COMPLETE.md`, `*_STATUS.md`, or one-off audit/TODO trackers. Each describes a single past change, goes stale within weeks, and becomes clutter. (On 2026-07-15 this pattern was cleaned out: seven such docs were deleted, COORDINATOR-FILTERING-FIX-SUMMARY, CREDIT_ROLL_IMPLEMENTATION, DEPLOYMENT-CHECKLIST, DOC_AUDIT, GOOGLE_OAUTH_TODO, YOUTUBE_DETECTION_FIX_SUMMARY and Roadmap; the remaining root guides were relocated into `docs/` subdirs.)
-- The same reasoning applies one directory down, which is where this rule was learned the hard way. Written as a rule about the repo root, it moved the problem rather than solving it: the identical documents reappeared in `docs/` and reached roughly 9,000 lines. They lasted because they cross-link almost only to each other, so the cluster looks referenced from the inside while nothing living points at it. (On 2026-09-02 that cluster was deleted: 18 files — metrics and events write-ups, a documentation-refactoring report, a quota checkpoint, an OAuth checklist, two service-level implementation summaries, and five stale `.txt` files that were either raw YouTube API dumps or offline copies of Google's own docs pages. Their names are deliberately not listed here, because a rule that recites the banned filenames is itself a file that matches them; recover them from git history if you need them. No index of them was left behind, on purpose.)
-- **The default answer is the PR description, not a committed file.** Write the point-in-time account in the pull request or the commit body, where it is dated, attributed and never has to be maintained. `docs/phase-reports/` is the one exception, for a lasting record that genuinely needs to outlive the PR — and it is an exception to argue for, not a default to reach for. If it will not be maintained, it does not go in the tree.
-- Three questions decide what to do with an existing doc. Does it describe a single past change? Delete it. Does it state facts about how the system works today? Fix those facts in place. Does it record a decision and why it was taken? Leave it alone — and if it is stale but still the only record of a rationale, give it a dated deprecation banner as its first line instead of deleting it.
-- `docs/adr/` describes the current state. An ADR records a decision *and* how the system implements it today: when code changes what an ADR says, fix the ADR body in the same change, fold amendments from later ADRs into it (with a cross-link), and add or bump a `**Revised**: YYYY-MM-DD` line under `**Status**`. A replaced ADR gets `Superseded by ADR-XXXX` and a body that points at its successor; a removed feature gets `Withdrawn`. Never delete an ADR or renumber one.
+- **The repo root holds only three markdown docs:** `README.md`, `CLAUDE.md`, and `CONTRIBUTING.md`. Everything else lives under `docs/`; [docs/README.md](./docs/README.md) is its index.
+- No `*-FIX-SUMMARY.md`, `*_IMPLEMENTATION.md`, `*-CHECKLIST.md`, `*_COMPLETE.md`, `*_STATUS.md`, plans, spikes, handoffs, review findings, phase reports, or one-off audit/TODO trackers. They describe a single past change, go stale within weeks, and cross-link mostly to each other, so they look referenced while nothing living points at them.
+- **The point-in-time account goes in the PR description or commit body**, where it is dated and attributed and never has to be maintained. A lasting decision goes in an ADR.
+- Three questions decide what to do with an existing doc. Does it describe a single past change? Delete it. Does it state facts about how the system works today? Fix those facts in place. Does it record a decision and why it was taken? It belongs in `docs/adr/`.
+- Keep docs short: what it is, how it works, how to run it, where the code lives. Link to the source or another doc instead of copying code or restating it.
+- `docs/adr/` describes the current state. An ADR records a decision *and* how the system implements it today: when code changes what an ADR says, fix the ADR body in the same change, fold amendments from later ADRs into it (with a cross-link), and add or bump a `**Revised**: YYYY-MM-DD` line under `**Status**`. A replaced ADR gets `Superseded by ADR-XXXX` and a body that points at its successor; a removed feature gets `Withdrawn`. Never delete an ADR or renumber one. ADR numbers are shared with the deployment repo, so gaps in `docs/adr/` are expected.
 
 **Update docs in the same change as the code.** When you change behavior, update the living docs it affects in the same PR: `README.md`, `CLAUDE.md`, `docs/GETTING_STARTED.md`, the relevant `services/*/README.md`, and the ADR index. A doc that contradicts the code is worse than no doc.
 
@@ -191,13 +166,51 @@ Fixes may still go to `main` through PRs.
 
 **Gap:** only frontend and api-gateway have a beta deployment next to prod. The beta-platform listeners (facebook, goodgame, owncast, picarto) run from `:beta` only, and every other service runs from `:main` only. A backend feature in any other service has no beta environment, so a human decides how to stage it.
 
-On top of the cycle, a new user-facing feature is not "done" until all three of these release steps are covered:
+**Production config lives only in caesar-deployment.** ArgoCD deploys from `apps/workloads/all-chat/` there; nothing in this repo's `deployments/k8s/` reaches the cluster. Those manifests are a template for self-hosters: change production settings (channel IDs, Discord or GitHub identities, hostnames, replica counts) in caesar-deployment only, and touch `deployments/k8s/` only when a self-hoster needs it, for example a new service or a new env var, with an empty value or a placeholder. The `self-host manifests` check (`.github/workflows/self-host-manifests.yml`) fails a PR that adds Discord IDs or `caes.ar` hosts there.
+
+On top of the cycle, a new user-facing feature is not "done" until all four of these release steps are covered:
 
 1. **Premium toggle.** New features ship behind a premium feature gate (ADR-0008: the `feature_gates` table, enforced via `shared/middleware` RequirePremium/RequireEarlyAccess, managed through the admin feature-gates API). This lets premium/beta access be flipped without a deploy.
 2. **Onboarding extras tour.** Because features are premium-toggled, every new feature must be added to the optional tour in the first-run setup guide: the "Optional: go further" list in `frontend/src/components/onboarding/OnboardingChecklist.tsx` AND the premium features list in `frontend/src/app/upgrade/page.tsx`. The tour copy mirrors `/upgrade` and the two must stay in sync (there is a keep-in-sync comment at both sites).
-3. **Patreon post.** Treat the announcement as part of the release: once the feature is merged and deployed, publish a Patreon update describing what changed and what it does for streamers.
+3. **Public pages.** The public pages are documentation, and they must say what the product does today in the same PR that ships, releases, renames or removes the feature. The files and the rules are under [Public pages are documentation](#public-pages-are-documentation) below.
+4. **Patreon post.** Treat the announcement as part of the release: once the feature is merged and deployed, publish a Patreon update describing what changed and what it does for streamers.
 
 > A workflow to help draft and publish these posts is planned. Until it exists, write the post manually.
+
+### Public pages are documentation
+
+Search engines and AI assistants quote the public pages as fact, and they keep
+quoting them long after the product has moved on. When alerts shipped, the
+site went on saying "alerts are in development", and assistants told streamers
+All-Chat had no alerts and recommended a competitor. A change that ships,
+releases (beta to everyone, premium to free), renames or removes a
+user-facing feature is not done until every page below says what the product
+does today, in the same PR:
+
+- `frontend/src/lib/llms.ts`: `/llms.txt` and `/llms-full.txt`. Summary line, feature
+  list, free and premium split, limits.
+- `frontend/src/app/docs/page.tsx` and `docs.guide.*`: the public docs.
+- The guides (`GUIDES` in `frontend/src/components/guides/GuidePage.tsx`, copy in
+  `guides.*`). A feature people would search for by name gets its own guide.
+- `frontend/src/components/guides/compareData.ts`: the All-Chat row of `/compare` and
+  the `/compare/<tool>` pages, plus the `guides.vs.*` prose.
+- The landing FAQ (`frontend/src/lib/faq.ts`, `marketing.faq.*`), the homepage
+  `SoftwareApplication` `featureList` in `frontend/src/app/page.tsx`, and
+  `metadata.site` / `metadata.home`.
+- `frontend/src/app/upgrade/page.tsx` and the onboarding tour (step 2 above).
+
+Rules for that copy:
+
+- Claim only what works today. Read the code for the exact scope (which
+  platforms, which tier) before writing a sentence; do not copy it from another
+  page.
+- State limits plainly. A missing platform or a premium part goes under
+  "Limits", not out of sight.
+- A statement about another product needs a source on that product's own
+  pages; without one the cell is "not documented".
+- English, German, French and Spanish change together.
+- `frontend/src/app/__tests__/seo-metadata.test.ts` locks the claims that have gone
+  stale before. When a page gains a claim worth protecting, add it there.
 
 ---
 
@@ -294,36 +307,11 @@ REDIS_PORT=6379
 
 ## Known Issues & Technical Debt
 
-### Security
-- Token encryption uses AES-GCM (`shared/encryption/`); a versioned multi-key rotation API is available in `shared/encryption/versioned.go`
-- CORS allows `*` in dev (configure for production)
 - Service-to-service signing is implemented in `shared/signing/` (HMAC-SHA256, constant-time compare, query+service-name signed, replay-protected) but NOT YET WIRED into any prod service; Kubernetes NetworkPolicies are the current service-to-service isolation control. See docs/security/SECURITY_AUDIT_REPORT.md L2 + docs/security/RESIDUALS.md
+- Integration tests incomplete for YouTube Listener; no E2E test covers the full message flow.
+- Shared PostgreSQL database across services.
 
-### Testing
-- Integration tests incomplete for YouTube Listener
-- E2E tests needed for full message flow
-
-### Scalability
-- Shared PostgreSQL database (consider separate per service)
-- YouTube quota limit increased to 1,009,000 units/day (was 10,000)
-
-**See**: [CRITICAL_ARCHITECTURE_ANALYSIS.md](./docs/phase-reports/CRITICAL_ARCHITECTURE_ANALYSIS.md) for historical security audit.
-
----
-
-## Production Readiness
-
-**Services ready for production**:
-- ✅ API Gateway, Twitch EventSub Listener, YouTube Listener, Kick Listener, Message Processor
-
-**Production considerations**:
-- YouTube API quota already increased to 1,009,000 units/day (see Known Issues → Scalability)
-- Configure CORS for production domain
-- Set up monitoring (Prometheus + Grafana)
-- Enable TLS for all services
-- Implement rate limiting on API Gateway
-
-**See**: [Deployment Guide](./docs/architecture/02-DEPLOYMENT.md) for Kubernetes manifests and configuration.
+**See**: [Security Architecture](./docs/architecture/05-SECURITY.md) and [Deployment](./docs/architecture/02-DEPLOYMENT.md).
 
 ---
 

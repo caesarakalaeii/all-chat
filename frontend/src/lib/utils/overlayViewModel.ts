@@ -67,6 +67,13 @@ export interface ModEntryData {
   reason?: string
   /** Join key between an AutoMod hold and the resolution that closes it. */
   heldMessageId?: string
+  /**
+   * The Twitch broadcaster login the hold's mod_action frame was published for —
+   * `channel_id` on the unified message the frame rode on, not inside `metadata`.
+   * The automod-resolve request sends it back, exactly like the other Twitch
+   * moderation actions do.
+   */
+  channelId?: string
   heldText?: string
   automodCategory?: string
   automodLevel?: number
@@ -221,7 +228,9 @@ function modActionKind(action: string): ModKind {
 export function toModActionEntry(
   metadata: Record<string, unknown>,
   source: 'replay' | 'live',
-  at: number
+  at: number,
+  /** The unified message's channel_id (the Twitch broadcaster login for mod frames). */
+  channelId?: string
 ): ModEntryData | null {
   const action = metadataString(metadata, 'action')
   if (!action) return null
@@ -236,6 +245,7 @@ export function toModActionEntry(
     moderator: metadataString(metadata, 'moderator_login'),
     reason: metadataString(metadata, 'reason'),
     heldMessageId: metadataString(metadata, 'held_message_id'),
+    channelId,
     heldText: metadataString(metadata, 'held_text'),
     automodCategory: metadataString(metadata, 'automod_category'),
     automodLevel: metadataNumber(metadata, 'automod_level'),
@@ -268,6 +278,40 @@ export function mergeAutoModResolution<T extends ModEntryData>(log: T[], entry: 
   const next = [...log]
   next[index] = { ...log[index], resolution: entry.resolution, resolvedBy: entry.resolvedBy }
   return next
+}
+
+/** An AutoMod hold that is still waiting on a decision. */
+export function isPendingAutoModHold(entry: ModEntryData): boolean {
+  return entry.kind === 'automod' && entry.action === 'automod_hold' && !entry.resolution
+}
+
+/**
+ * The pending AutoMod holds a chat feed should render inline, in arrival
+ * order. The per-overlay `display_settings.show_automod_holds` toggle decides
+ * whether a hold belongs in the feed at all; the transport already guarantees
+ * holds only ever reach owner-authenticated sockets, so no viewer-facing
+ * surface ever sees one regardless of this toggle.
+ */
+export function inlineAutoModHolds(log: ModEntryData[], showHolds: boolean): ModEntryData[] {
+  return showHolds ? log.filter(isPendingAutoModHold) : []
+}
+
+/**
+ * Whether the automod-resolve buttons render for one pending hold, per the
+ * capabilities contract: the signed-in viewer owns the overlay, the
+ * moderation gate is open, and the owner's Twitch credential carries the
+ * mod-log grant (whose scopes include `moderator:manage:automod`). Absent
+ * `mod_log_granted` means not granted, so a backend that cannot read the
+ * credential keeps the buttons hidden rather than offering a dead control.
+ */
+export function canResolveAutoModHold(
+  capabilities: { is_owner?: boolean; can_moderate?: boolean; mod_log_granted?: boolean } | null
+): boolean {
+  return (
+    capabilities?.is_owner === true &&
+    capabilities?.can_moderate === true &&
+    capabilities?.mod_log_granted === true
+  )
 }
 
 /**

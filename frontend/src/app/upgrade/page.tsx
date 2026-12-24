@@ -19,6 +19,7 @@
 import {
   BadgeCheck,
   Check,
+  PenLine,
   MessagesSquare,
   Radio,
   ShieldCheck,
@@ -67,6 +68,7 @@ interface PremiumFeature {
 const features = [
   { icon: ShieldCheck, messageStem: 'moderation' },
   { icon: Users, messageStem: 'moderators' },
+  { icon: PenLine, messageStem: 'streamInfo' },
   { icon: Volume2, messageStem: 'tts' },
   { icon: Radio, messageStem: 'streamSelection' },
   { icon: BadgeCheck, messageStem: 'youtubeOfficialApi' },

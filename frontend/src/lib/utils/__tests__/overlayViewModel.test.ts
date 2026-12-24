@@ -20,11 +20,14 @@ import { describe, it, expect } from 'vitest'
 import type { ChatMessage, DeletionMetadata, EventType } from '@/lib/types/message'
 import {
   applyModerationMark,
+  canResolveAutoModHold,
   chatRowKeys,
   countNewItems,
   deletionKind,
+  inlineAutoModHolds,
   isAudienceEvent,
   isDeletionTarget,
+  isPendingAutoModHold,
   isPinnedToLiveEdge,
   matchesUserFilter,
   mergeAutoModResolution,
@@ -287,6 +290,59 @@ describe('mergeAutoModResolution', () => {
       at: 200,
     }
     expect(mergeAutoModResolution([hold], orphan)).toHaveLength(2)
+  })
+})
+
+describe('inline AutoMod holds', () => {
+  const hold: ModEntryData = {
+    kind: 'automod',
+    action: 'automod_hold',
+    heldMessageId: 'm1',
+    heldText: 'something rude',
+    channelId: 'streamer',
+    source: 'live',
+    at: 100,
+  }
+  const resolved: ModEntryData = { ...hold, resolution: 'approved', at: 200 }
+
+  it('inlineAutoModHolds shows pending holds only when the toggle is on', () => {
+    // The exact per-overlay decision: toggle off ⇒ nothing, toggle on ⇒ the
+    // pending holds in arrival order, resolutions never included.
+    expect(inlineAutoModHolds([hold, resolved], false)).toEqual([])
+    expect(inlineAutoModHolds([resolved, hold], true)).toEqual([hold])
+  })
+
+  it('isPendingAutoModHold excludes resolved holds and non-hold automod rows', () => {
+    expect(isPendingAutoModHold(hold)).toBe(true)
+    expect(isPendingAutoModHold(resolved)).toBe(false)
+    expect(isPendingAutoModHold({ ...hold, action: 'automod_resolved' })).toBe(false)
+    expect(isPendingAutoModHold({ ...hold, kind: 'delete', action: undefined })).toBe(false)
+  })
+
+  it('toModActionEntry carries the frame channel_id through', () => {
+    const entry = toModActionEntry(
+      { action: 'automod_hold', held_message_id: 'm1', held_text: 'rude' },
+      'live',
+      100,
+      'streamer'
+    )
+    expect(entry?.channelId).toBe('streamer')
+    expect(toModActionEntry({ action: 'clear' }, 'live', 1)?.channelId).toBeUndefined()
+  })
+})
+
+describe('canResolveAutoModHold', () => {
+  const base = { is_owner: true, can_moderate: true, mod_log_granted: true }
+
+  it('renders the buttons only for the owner with the gate open and the mod-log granted', () => {
+    expect(canResolveAutoModHold(base)).toBe(true)
+    expect(canResolveAutoModHold({ ...base, is_owner: false })).toBe(false)
+    expect(canResolveAutoModHold({ ...base, can_moderate: false })).toBe(false)
+    expect(canResolveAutoModHold({ ...base, mod_log_granted: false })).toBe(false)
+    // Absent mod_log_granted means not granted, so a backend that cannot read
+    // the credential keeps the buttons hidden.
+    expect(canResolveAutoModHold({ is_owner: true, can_moderate: true })).toBe(false)
+    expect(canResolveAutoModHold(null)).toBe(false)
   })
 })
 

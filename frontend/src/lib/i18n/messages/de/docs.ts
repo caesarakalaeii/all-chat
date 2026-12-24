@@ -173,6 +173,8 @@ export const docs: LocaleNamespace<'docs'> = {
     tocModeration: 'Deinen Chat moderieren',
     tocEngagement: 'Umfragen, Vorhersagen & Punkte',
     tocEventsCredits: 'Events & Abspann',
+    tocAlerts: 'Alert-Overlays',
+    tocCommands: 'Chat-Befehle & Timer',
     tocSharing: 'Overlay teilen',
     tocThemes: 'Ein Theme wählen',
     tocCustomize: 'Dein eigenes Ding machen',
@@ -257,6 +259,12 @@ export const docs: LocaleNamespace<'docs'> = {
     moderationEnable:
       'Beim ersten Mal nutze {enable}, um die Zusatzberechtigungen zu erteilen (bei Discord lädst du den Bot neu ein). Moderation über dein Overlay ist eine {premium}-Funktion.',
     moderationEnableEmphasis: 'Moderation & Chat-Senden aktivieren',
+    moderationAutoMod:
+      '{automod}: Auf Twitch erscheint jede Nachricht, die AutoMod zur Prüfung zurückhält, im Aktivitäts-Feed des Monitors mit einem grünen Haken zum Freigeben und einem roten X zum Ablehnen, sobald dort das Moderations-Log aktiviert ist. Mit {setting} in den Nachrichten-Einstellungen eines Overlays erscheinen sie auch direkt im Chat dieses Overlays, nur für dich, angemeldet als Owner, nie für Zuschauer. YouTube bietet keine API für zurückgehaltene Nachrichten, deshalb geht das nur auf Twitch.',
+    moderationAutoModEmphasis: 'AutoMod-Nachrichten',
+    streamInfoBody:
+      'Ändere Titel und Kategorie deines Streams direkt in der Monitor-Ansicht mit {streamInfo}. Twitch und Kick unterstützen Titel und Kategorie; YouTube den Titel und die Beschreibung des Live-Streams, ohne Spielkategorie. Das Bearbeiten ist eine {premium}-Funktion, und eine delegierte Moderatorin kann es nur, wenn die Streamerin es pro Moderatorin unter {moderators} erlaubt.',
+    streamInfoEmphasis: 'Stream-Infos',
     engagementHeading: 'Umfragen, Vorhersagen & Punkte',
     engagementIntro:
       'All-Chat hat eigene {polls}, {predictions} und {points}, die über jede verbundene Plattform hinweg funktionieren, nicht nur Twitch.',
@@ -292,6 +300,16 @@ export const docs: LocaleNamespace<'docs'> = {
     creditsEmphasis: 'Credits',
     creditRollEmphasis: 'Abspann',
     creditsCopyUrlEmphasis: 'Credits-OBS-URL kopieren',
+    alertsHeading: 'Alert-Overlays',
+    alertsBody:
+      'Erstelle ein Overlay der Art {kind}, um eine Alert-Box als eigene OBS-Browser-Quelle zu bekommen. Twitch-Abos, Bits, Raids und Follows, YouTube-Super-Chats und Mitgliedschaften, Kick-Abos und Hosts sowie TikTok-Geschenke erscheinen mit deinem eigenen Text, GIF und Sound oder mit eigenem HTML, CSS und JavaScript. Alert-Overlays sind kostenlos; eigene Medien hochzuladen ist Premium. Der {guide} führt durch die Einrichtung.',
+    alertsKindEmphasis: 'Alerts',
+    alertsGuideLinkText: 'Guide zu Stream-Alerts',
+    commandsHeading: 'Chat-Befehle & Timer',
+    commandsBody:
+      'Unter {nav} in der oberen Leiste legst du !Befehle, Stichwörter und Timer einmal an, und sie antworten in jedem Chat, den deine Overlays führen. Antworten kommen vom All-Chat Bot oder von deinem eigenen Konto. Im Twitch- und Kick-Chat sind sie kostenlos, im YouTube-Chat Premium. Der {guide} hat die Details.',
+    commandsNavEmphasis: 'Befehle',
+    commandsGuideLinkText: 'Chatbot-Guide',
     sharingHeading: 'Overlay teilen',
     sharingBody:
       '{share} lässt einen anderen Streamer den Chat deines Overlays in sein eigenes ziehen — praktisch für Collabs und Raids. Sende eine Anfrage an ihren Twitch-Benutzernamen; sobald sie sie annehmen, erscheint dein Overlay in ihrem Editor unter {sharedOverlays}, um es als Quelle hinzuzufügen, und jeder von euch kann es später zurückziehen. Teilen ist eine {premium}-Funktion.',
@@ -370,7 +388,8 @@ export const docs: LocaleNamespace<'docs'> = {
     premiumIntro:
       'All-Chat ist frei und Open Source. Ein Premium-Abo — via Patreon, verbunden unter {settings} — schaltet frei:',
     premiumSettingsEmphasis: 'Einstellungen → Premium',
-    premiumModeration: '{label} — im Chat-Monitor löschen, Timeout erteilen und bannen.',
+    premiumModeration:
+      '{label} — im Chat-Monitor löschen, Timeout erteilen und bannen, und von Twitch-AutoMod zurückgehaltene Nachrichten freigeben oder ablehnen.',
     premiumModerationEmphasis: 'Von deinem Overlay aus moderieren',
     premiumTts: '{label} — Premium-TTS-Stimmen (grundlegende Browser-TTS ist gratis).',
     premiumTtsEmphasis: 'ElevenLabs-Text-zu-Sprache',
@@ -399,6 +418,7 @@ export const docs: LocaleNamespace<'docs'> = {
     chatAvatarSize: 'Avatar-Breite und -Höhe.',
     chatUsernameFontSize: 'Größe des Benutzernamens.',
     chatEmoteScale: 'Emote-Größenfaktor.',
+    chatOverlayScale: 'Größenfaktor für den ganzen Chat (Text, Avatare, Badges, Emotes, Abstände).',
     chatShowAvatars: 'Auf none setzen, um Avatare zu verstecken.',
     chatShowBadges: 'Auf none setzen, um Badges zu verstecken.',
     chatShowTimestamps: 'Auf none setzen, um Zeitstempel zu verstecken.',

@@ -177,6 +177,20 @@ export function FilterGroup({ filterSettings, onChange }: FilterGroupProps): Rea
           onRemove={handleRemoveWord}
           placeholder={t('overlayEditor.filters.blockedKeywordsPlaceholder')}
         />
+        <label htmlFor="keyword-action" className="mt-2 mb-1 block text-sm text-text-sub">
+          {t('overlayEditor.filters.keywordAction')}
+        </label>
+        <select
+          id="keyword-action"
+          data-testid="keyword-action-select"
+          value={filterSettings.keyword_action ?? 'hide'}
+          onChange={(e) => onChange({ keyword_action: e.target.value as 'hide' | 'mask' })}
+          className="w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-text"
+        >
+          <option value="hide">{t('overlayEditor.filters.keywordActionHide')}</option>
+          <option value="mask">{t('overlayEditor.filters.keywordActionMask')}</option>
+        </select>
+        <p className="mt-1 text-xs text-text-dim">{t('overlayEditor.filters.keywordActionNote')}</p>
       </div>
       <ToggleSwitch
         label={t('overlayEditor.filters.hideCommands')}

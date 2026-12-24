@@ -1,0 +1,30 @@
+name: Self-host Manifests
+
+# deployments/k8s is a template for self-hosters; production runs from the deploy
+# repository (docs/architecture/02-DEPLOYMENT.md). Mirroring production settings
+# into it is how the two drifted apart, so this fails a PR that adds the values
+# that only ever come from our own deployment: Discord IDs (17-20 digit
+# snowflakes) and hosts under the operator's caes.ar domain.
+
+on:
+  pull_request:
+    paths:
+      - "deployments/k8s/**"
+      - ".github/workflows/self-host-manifests.yml"
+
+jobs:
+  no-operator-values:
+    name: no operator values
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Scan deployments/k8s
+        run: |
+          hits=$(grep -rnE '\b[0-9]{17,20}\b|caes\.ar' deployments/k8s || true)
+          if [ -n "$hits" ]; then
+            echo "::error::Production values in the self-host manifests. Put them in the deploy repository and leave a placeholder here."
+            echo "$hits"
+            exit 1
+          fi

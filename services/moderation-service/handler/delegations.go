@@ -92,6 +92,7 @@ func toDelegation(d repository.Delegation, available bool) models.Delegation {
 		Status:           d.Status,
 		Actions:          d.Actions,
 		Platforms:        make([]models.GrantPlatformLeg, 0, len(d.Platforms)),
+		ChannelInfo:      d.ChannelInfo,
 		Available:        available,
 		AcceptedAt:       d.AcceptedAt,
 		LastActionAt:     d.LastActionAt,

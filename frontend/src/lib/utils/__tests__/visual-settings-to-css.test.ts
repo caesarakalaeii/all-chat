@@ -101,6 +101,7 @@ describe('visualSettingsToCss', () => {
       avatarSize: '40px',
       badgeSize: '18px',
       emoteScale: '1',
+      overlayScale: '1.5',
       twitchAccent: '#9146ff',
       youtubeAccent: '#ff0000',
       kickAccent: '#00e701',
@@ -153,9 +154,9 @@ describe('visualSettingsToCss', () => {
     // messageAnimation is applied as a .msg-anim-* class, never as a CSS property
     expect(result).not.toContain('messageAnimation')
     expect(result).not.toContain('fly-left')
-    // All 59 CSS properties present (48 + 11 platform accents; the platform
+    // All 60 CSS properties present (49 + 11 platform accents; the platform
     // bubble fills are rules-only and never counted here)
-    expect((result.match(/--chat-|--platform-/g) ?? []).length).toBe(59)
+    expect((result.match(/--chat-|--platform-/g) ?? []).length).toBe(60)
     // The by-username mode emits its [data-user-bubble] rule, not variables.
     // Background mode emits only the fill half; the border half is emitted only
     // when the mode is border (see the test below).

@@ -116,6 +116,37 @@ describe('FilterGroup', () => {
     expect(onChange).toHaveBeenCalledWith({ banned_words: ['offensive'] })
   })
 
+  // keyword_action is what tells the message-processor to star the keyword out
+  // instead of dropping the whole message (#1325). Absent must read as "hide", so
+  // an overlay saved before this control existed keeps its current behaviour.
+  it('defaults the keyword action to "hide" when the setting is absent', () => {
+    const onChange = vi.fn()
+    render(<FilterGroup filterSettings={{}} onChange={onChange} />)
+    const select = screen.getByTestId('keyword-action-select') as HTMLSelectElement
+    expect(select.value).toBe('hide')
+  })
+
+  it('shows the saved keyword action', () => {
+    const onChange = vi.fn()
+    render(<FilterGroup filterSettings={{ keyword_action: 'mask' }} onChange={onChange} />)
+    const select = screen.getByTestId('keyword-action-select') as HTMLSelectElement
+    expect(select.value).toBe('mask')
+  })
+
+  it('choosing the mask option calls onChange with { keyword_action: "mask" }', () => {
+    const onChange = vi.fn()
+    render(<FilterGroup filterSettings={{}} onChange={onChange} />)
+    fireEvent.change(screen.getByTestId('keyword-action-select'), { target: { value: 'mask' } })
+    expect(onChange).toHaveBeenCalledWith({ keyword_action: 'mask' })
+  })
+
+  it('choosing the hide option calls onChange with { keyword_action: "hide" }', () => {
+    const onChange = vi.fn()
+    render(<FilterGroup filterSettings={{ keyword_action: 'mask' }} onChange={onChange} />)
+    fireEvent.change(screen.getByTestId('keyword-action-select'), { target: { value: 'hide' } })
+    expect(onChange).toHaveBeenCalledWith({ keyword_action: 'hide' })
+  })
+
   it('toggling hide_commands calls onChange with { hide_commands: true }', () => {
     const onChange = vi.fn()
     render(<FilterGroup filterSettings={{ hide_commands: false }} onChange={onChange} />)

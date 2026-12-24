@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -379,14 +380,14 @@ func TestManager_OnOverlayDisconnected_StopsPoller(t *testing.T) {
 func TestManager_DiscoveryGiveUp_RefreshOnDemandChange(t *testing.T) {
 	manager := &Manager{
 		logger:          zap.NewNop(),
-		gaveUpDiscovery: make(map[string]bool),
+		gaveUpDiscovery: make(map[string]map[string]struct{}),
 	}
 
 	const parked = "UCparked"
 	const reconnected = "UCreconnected"
 
-	manager.markDiscoveryGaveUp(parked)
-	manager.markDiscoveryGaveUp(reconnected)
+	manager.markDiscoveryGaveUp(parked, "overlay-1")
+	manager.markDiscoveryGaveUp(reconnected, "overlay-2")
 	assert.True(t, manager.hasDiscoveryGivenUp(parked))
 	assert.True(t, manager.hasDiscoveryGivenUp(reconnected))
 
@@ -407,6 +408,54 @@ func TestManager_DiscoveryGiveUp_RefreshOnDemandChange(t *testing.T) {
 	manager.clearGaveUpForDemandChanges(map[string]bool{}, map[string]bool{parked: true})
 	assert.False(t, manager.hasDiscoveryGivenUp(parked),
 		"re-asserted demand clears the give-up marker so discovery can resume")
+}
+
+// TestPlatformEvent_ResumesParkedChannel reproduces a streamer whose OBS overlay
+// stays connected all day: YouTube discovery parks after an hour, and when they
+// go live on Twitch and YouTube together the channel must resume, not wait for a
+// demand change that never comes. Only channels parked on that overlay resume,
+// including one whose discovery ran for another overlay showing the channel.
+func TestPlatformEvent_ResumesParkedChannel(t *testing.T) {
+	const (
+		streamer = "UCstreamer"
+		other    = "UCother"
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sm, smClient := newFakeSourceManager(t)
+	m, fake := newPinTestManager(t, smClient)
+	sm.set(
+		&sourcemanager.ActiveSource{ID: "a", OverlayID: "overlay-a", ChannelID: streamer, IsActive: true},
+		&sourcemanager.ActiveSource{ID: "b", OverlayID: "overlay-b", ChannelID: streamer, IsActive: true},
+		&sourcemanager.ActiveSource{ID: "c", OverlayID: "overlay-c", ChannelID: other, IsActive: true},
+	)
+	m.markDiscoveryGaveUp(streamer, "overlay-a")
+	m.markDiscoveryGaveUp(other, "overlay-c")
+
+	// The periodic sync leaves both parked and learns every overlay of each.
+	m.syncSources(ctx)
+	require.Nil(t, discoveryStateFor(m, streamer))
+	require.Empty(t, fake.Calls(), "a parked channel must not be scraped")
+
+	m.wg.Add(1)
+	go m.platformEventLoop(ctx)
+
+	fake.mu.Lock()
+	fake.liveVideo = "liveVid01"
+	fake.mu.Unlock()
+
+	// Twitch goes live on overlay-b, not the overlay the parked discovery ran for.
+	payload := `{"platform":"twitch","channel":"streamer","event":"stream.online"}`
+	require.Eventually(t, func() bool {
+		n, err := m.redisClient.Publish(ctx, "platform:event:overlay-b", payload).Result()
+		return err == nil && n > 0
+	}, 2*time.Second, 10*time.Millisecond, "event loop never subscribed")
+
+	require.Eventually(t, func() bool {
+		return slices.Equal(polledVideos(m, streamer), []string{"liveVid01"})
+	}, 2*time.Second, 10*time.Millisecond, "the go-live must resume discovery and start the poller")
+	assert.True(t, m.hasDiscoveryGivenUp(other), "a channel parked on another overlay stays parked")
 }
 
 // TestManager_CleanupDiscoveryState_KeepsNewerReservation reproduces the loop leak
@@ -462,6 +511,116 @@ func TestManager_CleanupDiscoveryState_ReleasesOwnReservation(t *testing.T) {
 	assert.False(t, exists, "the reservation holder must release its own slot")
 }
 
+// TestManager_AcceptBackoffReset_RestartsAggressivePhaseWhenRested covers the
+// signal this feature exists for: a sibling platform going live after a quiet
+// period means the streamer is probably about to be live on YouTube too, so the
+// loop should return to the 10s/20s/30s phase.
+func TestManager_AcceptBackoffReset_RestartsAggressivePhaseWhenRested(t *testing.T) {
+	manager := &Manager{logger: zap.NewNop()}
+
+	state := &DiscoveryState{
+		ChannelID: "UCrested",
+		Attempts:  12,
+		// Last reset is older than one full backoff cycle, so this event is a
+		// fresh signal rather than part of a storm.
+		LastBackoffReset: time.Now().Add(-2 * minBackoffResetInterval),
+	}
+
+	manager.acceptBackoffReset(state)
+
+	assert.Zero(t, state.Attempts,
+		"a reset after a quiet period must restart the aggressive phase by zeroing the attempt counter")
+}
+
+// TestManager_AcceptBackoffReset_KeepsBackoffDuringResetStorm reproduces
+// AllChatYouTubeDiscoveryRetryStorm on channel UCWEN7sIzZ7Mp56CsOleXzdw: its
+// overlay received a Twitch stream.online every 2-6 minutes for hours
+// (twitch-eventsub-listener webhooks/handler.go:682, overlay
+// 2333b97a-c434-4492-ac14-ca7915a3a64b). Each one zeroed Attempts, so discovery
+// never reached the 60s step and polled YouTube at ~0.037/sec indefinitely.
+// A repeat reset may still retry immediately, but it must not rewind the ladder.
+func TestManager_AcceptBackoffReset_KeepsBackoffDuringResetStorm(t *testing.T) {
+	manager := &Manager{logger: zap.NewNop()}
+
+	state := &DiscoveryState{
+		ChannelID:        "UCWEN7sIzZ7Mp56CsOleXzdw",
+		Attempts:         12,
+		LastBackoffReset: time.Now(),
+	}
+
+	manager.acceptBackoffReset(state)
+
+	assert.Equal(t, 12, state.Attempts,
+		"a reset inside the cooldown must leave the attempt counter alone so backoff reaches its 60s cap")
+}
+
+// TestManager_AcceptBackoffReset_ReachesBackoffCapUnderSustainedStorm asserts the
+// property the alert actually measures. Holding the counter steady for one reset
+// is not enough: the observed storm delivered a stream.online every few minutes
+// for hours, so what matters is that the ladder still climbs to its 60s cap while
+// they keep arriving. The loop indexes backoffSequence by Attempts-1 and clamps
+// to the last entry, so "capped" means Attempts has reached len(backoffSequence).
+func TestManager_AcceptBackoffReset_ReachesBackoffCapUnderSustainedStorm(t *testing.T) {
+	manager := &Manager{logger: zap.NewNop()}
+
+	// A fresh loop: no reset has been honoured yet, so the first one restarts the
+	// aggressive phase exactly as the feature intends.
+	state := &DiscoveryState{ChannelID: "UCWEN7sIzZ7Mp56CsOleXzdw"}
+
+	// backoffSequence is 10s, 20s, 30s, 60s; four attempts reach the 60s step.
+	const attemptsToReachCap = 4
+
+	for range attemptsToReachCap + 2 {
+		state.Attempts++
+		// Every iteration another stream.online lands mid-backoff, the way the
+		// flapping Twitch source delivered them.
+		manager.acceptBackoffReset(state)
+	}
+
+	assert.GreaterOrEqual(t, state.Attempts, attemptsToReachCap,
+		"a sustained reset storm must still let backoff climb to its 60s cap")
+}
+
+// An accepted cross-platform reset refreshes the give-up clock: a go-live on
+// another platform restarts the full 1h window, which is the behaviour the
+// cross-platform feature has always had (#1358). Only the backoff ladder's
+// rewind is gated by minBackoffResetInterval; the give-up cap must stay
+// reachable through repeated accepted resets, hence the fresh StartedAt.
+func TestManager_AcceptBackoffReset_AcceptedResetRefreshesGiveUpClock(t *testing.T) {
+	manager := &Manager{logger: zap.NewNop()}
+
+	oldStart := time.Now().Add(-55 * time.Minute)
+	state := &DiscoveryState{ChannelID: "UCclock", StartedAt: oldStart}
+
+	manager.acceptBackoffReset(state)
+
+	assert.False(t, state.StartedAt.Equal(oldStart))
+	assert.WithinDuration(t, time.Now(), state.StartedAt, time.Minute,
+		"an accepted reset must restart the give-up window")
+}
+
+// A rejected reset (inside minBackoffResetInterval) touches neither the backoff
+// ladder nor the give-up clock: the loop retries immediately but stays on the
+// same ladder step and keeps its remaining window.
+func TestManager_AcceptBackoffReset_RejectedResetTouchesNeither(t *testing.T) {
+	manager := &Manager{logger: zap.NewNop()}
+
+	oldStart := time.Now().Add(-55 * time.Minute)
+	state := &DiscoveryState{
+		ChannelID:        "UCrejected",
+		Attempts:         12,
+		StartedAt:        oldStart,
+		LastBackoffReset: time.Now(),
+	}
+
+	manager.acceptBackoffReset(state)
+
+	assert.Equal(t, 12, state.Attempts,
+		"a rejected reset must leave the attempt counter alone")
+	assert.True(t, state.StartedAt.Equal(oldStart),
+		"a rejected reset must leave the give-up clock alone")
+}
+
 // TestManager_DiscoveryLoop_ExitsWhenReservationLost covers the orphan case:
 // a loop that no longer owns its channel is unreachable by reconcileDemand (that
 // only cancels states still in m.discovering), so the loop must notice and stop
@@ -502,7 +661,7 @@ func TestManager_DiscoveryLoop_ExitsWhenReservationLost(t *testing.T) {
 	assert.Same(t, owner, manager.discovering[channelID],
 		"the orphan must not touch the current owner's reservation")
 	assert.Error(t, ctx.Err(),
-		"the orphan must cancel its own context so its cross-platform subscriber shuts down")
+		"the orphan must cancel its own context")
 }
 
 // fakeStreamDiscovery records every call in order so the tests can assert the
@@ -515,8 +674,13 @@ type fakeStreamDiscovery struct {
 	liveVideo string
 	// companionVideo is returned after liveVideo unless the companion mode is "off".
 	companionVideo string
-	notLive        map[string]bool
-	onCall         func(call string)
+	// notLive marks a video whose stream has ended: GetInitialContinuation fails
+	// it with ErrStreamEnded, the permanent classification.
+	notLive map[string]bool
+	// transientlyUnavailable marks a video that fails for a reason that may clear
+	// on a retry (rate limiting, an upcoming stream), so it must keep being tried.
+	transientlyUnavailable map[string]bool
+	onCall                 func(call string)
 }
 
 func (f *fakeStreamDiscovery) record(call string) {
@@ -539,6 +703,12 @@ func (f *fakeStreamDiscovery) setNotLive(videoID string, notLive bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.notLive[videoID] = notLive
+}
+
+func (f *fakeStreamDiscovery) setTransientlyUnavailable(videoID string, unavailable bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.transientlyUnavailable[videoID] = unavailable
 }
 
 func (f *fakeStreamDiscovery) DiscoverLiveStreams(_ context.Context, _, _, _, companionMode string) ([]string, error) {
@@ -565,7 +735,13 @@ func (f *fakeStreamDiscovery) GetInitialContinuation(_ context.Context, videoID,
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.notLive[videoID] {
-		return "", "", errors.New("no live chat for video")
+		// Mirrors what the real /next call returns for a video whose stream has
+		// finished, which is what makes the pin un-pollable for good rather than
+		// for this attempt only.
+		return "", "", fmt.Errorf("video %s: %w", videoID, innertube.ErrStreamEnded)
+	}
+	if f.transientlyUnavailable[videoID] {
+		return "", "", errors.New("unexpected status code from next API: 429")
 	}
 	return "", "", nil
 }
@@ -603,15 +779,16 @@ func newFakeSourceManager(t *testing.T) (*fakeSourceManager, *sourcemanager.Clie
 func newPinTestManager(t *testing.T, smClient *sourcemanager.Client) (*Manager, *fakeStreamDiscovery) {
 	t.Helper()
 	server := miniredis.RunT(t)
-	// The client is deliberately never closed: a discovery that starts a poller
-	// keeps its cross-platform subscription for the process lifetime (see
-	// subscribeToPlatformEvents), and closing the client under that goroutine
-	// makes it read a nil message.
+	// The client is deliberately never closed: goroutines a test starts (pollers,
+	// the sync a resumed channel kicks off) can still be using it after cleanup.
 	rdb := redis.NewClient(&redis.Options{Addr: server.Addr()})
 
 	logger := zap.NewNop()
 	m := NewManager(nil, smClient, NewRepository(rdb, logger), nil, nil, nil, rdb, nil, logger, nil, nil, nil)
-	fake := &fakeStreamDiscovery{notLive: make(map[string]bool)}
+	fake := &fakeStreamDiscovery{
+		notLive:                make(map[string]bool),
+		transientlyUnavailable: make(map[string]bool),
+	}
 	m.discovery = fake
 	m.jitter = func() time.Duration { return 0 }
 	t.Cleanup(func() { stopEverything(m) })
@@ -714,7 +891,10 @@ func TestDiscoveryLoop_PinCachedBeforeStart(t *testing.T) {
 	state, ctx, cancel := reserveDiscovery(t, m, "UCpin", "pinnedVid01")
 
 	var mappingAtStart string
-	fake.setNotLive("pinnedVid01", true)
+	// A transient failure, not an ended stream: the mapping is kept so the retry
+	// targets the same video. An ended pin has its mapping dropped instead, which
+	// TestDiscoveryLoop_EndedPinMappingCleared covers.
+	fake.setTransientlyUnavailable("pinnedVid01", true)
 	fake.onCall = func(call string) {
 		switch call {
 		case "continuation:pinnedVid01":
@@ -731,6 +911,164 @@ func TestDiscoveryLoop_PinCachedBeforeStart(t *testing.T) {
 	mapping, err := m.repository.GetChannelVideoMapping(context.Background(), "UCpin")
 	require.NoError(t, err)
 	assert.Equal(t, "pinnedVid01", mapping)
+}
+
+// The counterpart to TestDiscoveryLoop_PinCachedBeforeStart: an ended pin must
+// not be left in the cache, or syncSources on another replica reads it as a video
+// worth checking for a leader key.
+func TestDiscoveryLoop_EndedPinMappingCleared(t *testing.T) {
+	m, fake := newPinTestManager(t, nil)
+	fake.setNotLive("pinnedVid01", true)
+	state, ctx, cancel := reserveDiscovery(t, m, "UCpin", "pinnedVid01")
+	fake.onCall = func(call string) {
+		if call == "browse" {
+			cancel()
+		}
+	}
+
+	runDiscoveryLoop(m, ctx, state)
+
+	_, err := m.repository.GetChannelVideoMapping(context.Background(), "UCpin")
+	assert.ErrorIs(t, err, redis.Nil, "an ended pin must not be left in the channel-video cache")
+}
+
+// TestDiscoveryLoop_EndedPinProbedOnceAcrossAttempts pins down the fix for the
+// AllChatYouTubeDiscoveryRetryStorm incident on channel UCaSAAa7eQJBi4UoJ6-CRZBg.
+// Its pin had ended, so every attempt spent TWO YouTube requests — the pin /next
+// probe plus the channel browse — where the backoff ladder and the alert's
+// 0.025/sec threshold both assume one. The pin must be probed once and then
+// dropped, leaving a plain browse per attempt.
+func TestDiscoveryLoop_EndedPinProbedOnceAcrossAttempts(t *testing.T) {
+	m, fake := newPinTestManager(t, nil)
+	fake.setNotLive("pinnedVid01", true)
+	state, ctx, cancel := reserveDiscovery(t, m, "UCpin", "pinnedVid01")
+
+	// The channel stays offline, so each attempt ends in the backoff wait. Release
+	// it at once to drive three attempts without waiting out the 10s/20s ladder,
+	// then stop.
+	browses := 0
+	fake.onCall = func(call string) {
+		if call != "browse" {
+			return
+		}
+		browses++
+		if browses >= 3 {
+			cancel()
+			return
+		}
+		select {
+		case state.ResetBackoffChan <- struct{}{}:
+		default:
+		}
+	}
+
+	runDiscoveryLoop(m, ctx, state)
+
+	assert.Equal(t, []string{"continuation:pinnedVid01", "browse", "browse", "browse"}, fake.Calls(),
+		"an ended pin must be probed once; later attempts browse only")
+}
+
+// A pin that fails for a reason that may clear — rate limiting, or a stream that
+// has not started yet — is the case the pin-first path exists for, so it must keep
+// being tried. Only an ended stream is permanent.
+func TestDiscoveryLoop_TransientPinFailureKeepsRetrying(t *testing.T) {
+	m, fake := newPinTestManager(t, nil)
+	fake.setTransientlyUnavailable("pinnedVid01", true)
+	state, ctx, cancel := reserveDiscovery(t, m, "UCpin", "pinnedVid01")
+
+	browses := 0
+	fake.onCall = func(call string) {
+		if call != "browse" {
+			return
+		}
+		browses++
+		if browses >= 2 {
+			cancel()
+			return
+		}
+		select {
+		case state.ResetBackoffChan <- struct{}{}:
+		default:
+		}
+	}
+
+	runDiscoveryLoop(m, ctx, state)
+
+	assert.Equal(t, []string{
+		"continuation:pinnedVid01", "browse",
+		"continuation:pinnedVid01", "browse",
+	}, fake.Calls(), "a pin that may come back must be retried on every attempt")
+}
+
+// The give-up cap is what stops discovery hammering YouTube for an offline
+// channel. It is measured from StartedAt, so a loop restarted by a demand flap
+// (overlay reconnect) must inherit the original start time rather than resetting
+// the hour — otherwise a channel whose overlay reconnects hourly never gives up.
+// This is the second half of the UCaSAAa7eQJBi4UoJ6-CRZBg storm: that channel
+// never logged "Discovery gave up after max duration" while unpinned channels did.
+func TestSyncSources_RestartedDiscoveryKeepsGiveUpDeadline(t *testing.T) {
+	const channelID = "UCflap"
+	ctx := context.Background()
+	sm, smClient := newFakeSourceManager(t)
+	m, _ := newPinTestManager(t, smClient)
+
+	sm.set(&sourcemanager.ActiveSource{ID: "a", OverlayID: "overlay-1", ChannelID: channelID, IsActive: true})
+	m.syncSources(ctx)
+	require.NotNil(t, discoveryStateFor(m, channelID))
+
+	// Stand in for 50 minutes of fruitless discovery having already elapsed.
+	originalStart := time.Now().Add(-50 * time.Minute)
+	m.mu.Lock()
+	m.discoverySince[channelID] = originalStart
+	m.mu.Unlock()
+
+	// Demand drops and returns, as an overlay reconnect does.
+	m.UpdateDemandedChannels(map[string]bool{})
+	require.Nil(t, discoveryStateFor(m, channelID), "losing demand cancels discovery")
+	m.UpdateDemandedChannels(map[string]bool{channelID: true})
+	m.syncSources(ctx)
+
+	restarted := discoveryStateFor(m, channelID)
+	require.NotNil(t, restarted, "demand returning restarts discovery")
+	assert.WithinDuration(t, originalStart, restarted.StartedAt, time.Second,
+		"a restart must not reset the give-up deadline, or the 1h cap never elapses")
+}
+
+// A channel resumed from a parked give-up must get a fresh give-up window, not
+// inherit the one that already expired. resumeParkedForOverlay and
+// updateParkedOverlays both clear the inherited deadline when they un-park a
+// channel; without that, giveUpDiscovery fires on the first attempt after the
+// resume and the channel parks again immediately, so a streamer who went live
+// just after the hour mark gets no YouTube chat at all.
+func TestDiscoveryLoop_ResumedDiscoveryGetsFreshGiveUpDeadline(t *testing.T) {
+	const channelID = "UCresumed"
+	sm, smClient := newFakeSourceManager(t)
+	m, _ := newPinTestManager(t, smClient)
+	ctx := context.Background()
+
+	sm.set(&sourcemanager.ActiveSource{ID: "a", OverlayID: "overlay-1", ChannelID: channelID, IsActive: true})
+	m.syncSources(ctx)
+	require.NotNil(t, discoveryStateFor(m, channelID))
+
+	// Discovery has already burned its whole hour when the park happens.
+	staleStart := time.Now().Add(-2 * maxDiscoveryDuration)
+	m.mu.Lock()
+	m.discoverySince[channelID] = staleStart
+	m.mu.Unlock()
+
+	// Park it, the way giveUpDiscovery does once the hour is out.
+	m.markDiscoveryGaveUp(channelID, "overlay-1")
+
+	// A cross-platform go-live un-parks the channel and must leave it with a
+	// fresh window rather than the expired one.
+	resumed := m.resumeParkedForOverlay("overlay-1")
+	assert.Contains(t, resumed, channelID, "the parked channel must resume on its overlay's go-live")
+
+	m.mu.RLock()
+	_, deadlineSet := m.discoverySince[channelID]
+	m.mu.RUnlock()
+	assert.False(t, deadlineSet,
+		"a resumed discovery must not keep the expired give-up deadline, or it parks again on the first attempt")
 }
 
 func TestSyncSources_MixedPinsStable(t *testing.T) {

@@ -65,7 +65,7 @@ export const onboarding: LocaleNamespace<'onboarding'> = {
       'Lies den Chat laut vor. Browser-Stimmen sind kostenlos; ElevenLabs-Stimmen sind Premium.',
     moderationTitle: 'Moderiere aus deinem Overlay',
     moderationBody:
-      'Löschen, Timeout, Bann und Entbannen über die Monitor-Ansicht-Schaltfläche oben im Editor. Voller Funktionsumfang auf Twitch, Kick und Discord; Timeout und Ban auf YouTube. (Premium)',
+      'Löschen, Timeout, Bann und Entbannen über die Monitor-Ansicht-Schaltfläche oben im Editor. Voller Funktionsumfang auf Twitch, Kick und Discord; Timeout und Ban auf YouTube; von Twitch-AutoMod zurückgehaltene Nachrichten mit einem Klick freigeben oder ablehnen. (Premium)',
     moderatorsTitle: 'Lass deine Mods helfen',
     moderatorsBody:
       'Gib die Monitor-Ansicht unter Moderatoren an deine bestehenden Moderatoren weiter. Sie handeln mit ihren eigenen Plattform-Konten und brauchen selbst nie Premium. (Premium)',
@@ -111,12 +111,15 @@ export const onboarding: LocaleNamespace<'onboarding'> = {
     flairsTitle: 'Zuschauer-Flairs',
     flairsBody:
       'Premium-Kosmetik für Chatter, zum Beispiel animierte Namensverläufe, unter Flairs in der Navigation.',
+    streamInfoTitle: 'Stream-Infos bearbeiten',
+    streamInfoBody:
+      'Ändere Titel und Kategorie deines Streams direkt in der Monitor-Ansicht, auf Twitch und Kick; auf YouTube den Titel (und die Beschreibung). Eine vertrauenswürdige Moderatorin kann das unter Moderators übernehmen. (Premium)',
     streamDeckTitle: 'Stream-Deck-Tasten',
     streamDeckBody:
       'Steuere Umfragen, Vorhersagen und vorbereitete Nachrichten über eine physische Taste. Kopple ein Stream Deck oder StreamController unter Gekoppelte Geräte – ohne etwas zu kopieren oder einzufügen. Eine Umfrage oder Vorhersage zu starten bleibt Premium.',
-    languageTitle: 'All-Chat auf Deutsch nutzen',
+    languageTitle: 'All-Chat in deiner Sprache nutzen',
     languageBody:
-      'Wechsle die Sprache der Oberfläche unter Einstellungen. Deutsch ist die erste Sprache neben Englisch, und die Auswahl wird pro Browser gemerkt.',
+      'Wechsle die Sprache der Oberfläche unter Einstellungen. Deutsch, Französisch und Spanisch sind verfügbar, und die Auswahl wird pro Browser gemerkt.',
     translateTitle: 'Hilf beim Übersetzen von All-Chat',
     translateBody:
       'Betatester können die Oberfläche unter Übersetzen in der Navigation in weitere Sprachen übertragen. Alles wird vor der Veröffentlichung geprüft.',

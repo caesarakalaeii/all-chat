@@ -448,6 +448,9 @@ export const marketing = {
     overlaysQuestion: 'Can I run more than one overlay?',
     overlaysAnswer:
       'Yes. One account can create several overlays, each with its own mix of chat sources, its own theme and its own OBS URL. For example, one overlay for Twitch and TikTok on a gaming stream and a YouTube-only one for a podcast.',
+    alertsBotQuestion: 'Does All-Chat have alerts and a chat bot?',
+    alertsBotAnswer:
+      'Yes, and both are free. An Alerts overlay is its own OBS Browser Source: subs, bits, raids, follows, Super Chats, memberships and TikTok gifts pop up with your text, GIF and sound, or with your own HTML, CSS and JavaScript. Chat commands, keyword triggers and timers work in every chat you merge, and replies are sent by the All-Chat Bot or your own account. Uploading your own alert media, replies in YouTube chat and your own bot account are premium.',
     freeQuestion: 'Is All-Chat free?',
     freeAnswer: 'Yes. All-Chat is free and open source under the AGPL-3.0 license.',
     premiumQuestion: 'Why are some features premium?',
@@ -474,10 +477,13 @@ export const marketing = {
     connectPatreon: 'Already a patron? Connect Patreon',
     moderationTitle: 'Moderate from your overlay',
     moderationBody:
-      'Moderate straight from the monitor view — no second dashboard. Delete, timeout, ban and unban on Twitch, Kick and Discord; timeout and ban on YouTube. (TikTok has no moderation API.)',
+      'Moderate straight from the monitor view — no second dashboard. Delete, timeout, ban and unban on Twitch, Kick and Discord; timeout and ban on YouTube. Approve or deny Twitch AutoMod holds with one click. (TikTok has no moderation API.)',
     moderatorsTitle: 'Let your moderators help',
     moderatorsBody:
       'Hand the monitor view to the moderators you already trust. They act with their own platform accounts, so Twitch, YouTube and Kick check their moderator role on every action — and they never need a plan of their own.',
+    streamInfoTitle: 'Stream info editing',
+    streamInfoBody:
+      "Change your stream's title and category straight from the monitor view. Full title and category on Twitch and Kick; on YouTube the title and description of the live broadcast. Grant it per moderator under Moderators.",
     ttsTitle: 'ElevenLabs text-to-speech',
     ttsBody:
       'Read chat aloud with high-quality ElevenLabs voices, with full control over priority and pronunciation.',

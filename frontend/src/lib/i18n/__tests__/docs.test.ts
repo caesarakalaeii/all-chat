@@ -720,9 +720,6 @@ describe('streamer guide copy', () => {
       'All-Chat is free and open source. A Premium subscription — via Patreon, connected in Settings → Premium — unlocks:'
     )
     expect(t('docs.guide.premiumSettingsEmphasis')).toBe('Settings → Premium')
-    expect(t('docs.guide.premiumModeration', { label: 'Moderate from your overlay' })).toBe(
-      'Moderate from your overlay — delete, timeout and ban from the chat monitor.'
-    )
     expect(t('docs.guide.premiumModerationEmphasis')).toBe('Moderate from your overlay')
     expect(t('docs.guide.premiumTts', { label: 'ElevenLabs text-to-speech' })).toBe(
       'ElevenLabs text-to-speech — premium TTS voices (basic browser TTS is free).'

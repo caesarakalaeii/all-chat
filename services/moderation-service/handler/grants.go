@@ -37,7 +37,7 @@ import (
 type GrantStore interface {
 	CreateInvite(ctx context.Context, p repository.InviteParams) (repository.Grant, error)
 	ListGrants(ctx context.Context, overlayID string) ([]repository.Grant, error)
-	UpdateGrant(ctx context.Context, overlayID, grantID string, actions []string, legs map[string]bool) (repository.Grant, error)
+	UpdateGrant(ctx context.Context, overlayID, grantID string, actions []string, legs map[string]bool, channelInfo *bool) (repository.Grant, error)
 	RevokeGrant(ctx context.Context, overlayID, grantID, revokedBy string) (bool, error)
 	RevokeAllGrants(ctx context.Context, overlayID, revokedBy string) (int, error)
 	PreviewInvite(ctx context.Context, tokenHash []byte) (repository.InviteDetails, error)
@@ -266,7 +266,7 @@ func (h *GrantHandler) HandleUpdateGrant(c *gin.Context) {
 	}
 
 	grantID := c.Param("grant_id")
-	updated, err := h.grants.UpdateGrant(c.Request.Context(), overlayID, grantID, actions, req.Platforms)
+	updated, err := h.grants.UpdateGrant(c.Request.Context(), overlayID, grantID, actions, req.Platforms, req.ChannelInfo)
 	switch {
 	case errors.Is(err, repository.ErrGrantNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "no such moderator on this overlay", "code": codeGrantNotFound})
@@ -596,6 +596,7 @@ func toModeratorGrant(g repository.Grant) models.ModeratorGrant {
 		InviteExpiresAt:  g.InviteExpiresAt,
 		SuspendedAt:      g.SuspendedAt,
 		LastActionAt:     g.LastActionAt,
+		ChannelInfo:      g.ChannelInfo,
 	}
 }
 

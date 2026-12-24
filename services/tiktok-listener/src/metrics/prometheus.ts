@@ -53,6 +53,11 @@ export class PrometheusMetrics {
   // Backoff and detection metrics (NEW)
   private backoffCurrentInterval: Gauge<string>;
   private backoffUsernamesStuck: Gauge;
+  private connectBudgetWaitingRooms: Gauge;
+  private connectBudgetOldestWait: Gauge;
+  private connectBudgetThrottled: Gauge;
+  private egressBlocked: Gauge;
+  private egressHandoffRooms: Counter<string>;
   private detectionSkippedTotal: Counter<string>;
   private usernamesAtRisk: Gauge<string>;
   private autoRecoveryTotal: Counter<string>;
@@ -83,7 +88,7 @@ export class PrometheusMetrics {
   // signal that precedes an outage report if acted on.
   private canaryDivergences: Counter<string>;
 
-  // PR 3 (pure-Node transport): target-room tab warms the canary requests
+  // Pure-Node transport: target-room tab warms the canary requests
   // from the signer. Bounded outcomes; each warm is one signer-side capture,
   // so the counter also audits the single-digit-per-hour budget.
   private canaryWarms: Counter<string>;
@@ -185,6 +190,40 @@ export class PrometheusMetrics {
     this.backoffUsernamesStuck = new Gauge({
       name: 'tiktok_backoff_usernames_stuck',
       help: 'Number of usernames stuck in backoff >5 minutes',
+      registers: [this.registry]
+    });
+
+    // Pure-node connect budget: who is waiting on it, and for how long.
+    // The impact signal behind TikTokPureNodeConnectBudgetExhausted.
+    this.connectBudgetWaitingRooms = new Gauge({
+      name: 'tiktok_connect_budget_waiting_rooms',
+      help: 'Rooms refused a WS connect by the pure-node connect budget and still waiting',
+      registers: [this.registry]
+    });
+
+    this.connectBudgetOldestWait = new Gauge({
+      name: 'tiktok_connect_budget_oldest_wait_seconds',
+      help: 'How long the longest-waiting room has waited on the pure-node connect budget',
+      registers: [this.registry]
+    });
+
+    this.connectBudgetThrottled = new Gauge({
+      name: 'tiktok_connect_budget_throttled',
+      help: 'Whether a refused TikTok handshake has the connect budget on its reduced rate (0/1)',
+      registers: [this.registry]
+    });
+
+    // Egress hand-off (coordination/egress-handoff.ts): whether TikTok refuses
+    // this pod's live-status checks, and how many offline rooms it gave away.
+    this.egressBlocked = new Gauge({
+      name: 'tiktok_egress_blocked',
+      help: 'Whether TikTok refuses this pod\'s live-status checks with 403 (0/1)',
+      registers: [this.registry]
+    });
+
+    this.egressHandoffRooms = new Counter({
+      name: 'tiktok_egress_handoff_rooms_total',
+      help: 'Offline rooms this pod released to a peer because its egress was blocked',
       registers: [this.registry]
     });
 
@@ -397,6 +436,25 @@ export class PrometheusMetrics {
     this.wsFlapExhausted.inc({ username });
   }
 
+  /** Publish the pure-node connect budget's queue, read at scrape time. */
+  setConnectBudgetStatus(status: {
+    waitingRooms: number;
+    oldestWaitMs: number;
+    throttled: boolean;
+  }): void {
+    this.connectBudgetWaitingRooms.set(status.waitingRooms);
+    this.connectBudgetOldestWait.set(status.oldestWaitMs / 1000);
+    this.connectBudgetThrottled.set(status.throttled ? 1 : 0);
+  }
+
+  setEgressBlocked(blocked: boolean): void {
+    this.egressBlocked.set(blocked ? 1 : 0);
+  }
+
+  recordEgressHandoff(rooms: number): void {
+    this.egressHandoffRooms.inc(rooms);
+  }
+
   // Lane-pinning outcome per connect: pinned | unpinned_no_lane | skipped | failed
   recordLanePinOutcome(outcome: 'pinned' | 'unpinned_no_lane' | 'skipped' | 'failed'): void {
     this.lanePins.inc({ outcome });
@@ -406,7 +464,7 @@ export class PrometheusMetrics {
     this.canaryDivergences.inc({ kind });
   }
 
-  /** PR 3: one canary warm request's outcome (attempted is recorded on call). */
+  /** One canary warm request's outcome (attempted is recorded on call). */
   recordCanaryWarm(outcome: 'attempted' | 'warmed' | 'capture_refused' | 'capture_failed' | 'network'): void {
     this.canaryWarms.inc({ outcome });
   }

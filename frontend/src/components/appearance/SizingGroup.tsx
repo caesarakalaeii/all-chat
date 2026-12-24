@@ -61,6 +61,16 @@ export function SizingGroup({ visualSettings, onChange }: SizingGroupProps): Rea
         onChange={(v) => onChange({ emoteScale: `${v}` })}
       />
       <p className="text-xs text-text-dim">{t('overlayEditor.sizing.emoteScaleNote')}</p>
+      <SliderControl
+        label={t('overlayEditor.sizing.overlayScale')}
+        value={parseFloat(visualSettings.overlayScale ?? '1')}
+        min={0.5}
+        max={4.0}
+        step={0.1}
+        unit="×"
+        onChange={(v) => onChange({ overlayScale: `${v}` })}
+      />
+      <p className="text-xs text-text-dim">{t('overlayEditor.sizing.overlayScaleNote')}</p>
     </div>
   )
 }

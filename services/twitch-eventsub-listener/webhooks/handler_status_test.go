@@ -17,8 +17,14 @@
 package webhooks
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -27,6 +33,7 @@ import (
 	"github.com/caesar/all-chat/services/twitch-eventsub-listener/publisher"
 	"github.com/caesar/all-chat/services/twitch-eventsub-listener/status"
 	"github.com/caesar/all-chat/shared/twitchchat"
+	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 )
@@ -144,6 +151,131 @@ func TestHandleChatMessage_ConnectedStatusThrottled(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected a republish after throttle expiry, timed out")
+	}
+}
+
+// newLinkedAccountHandler returns a status-test handler on a real Postgres holding two accounts: a
+// Twitch-login one (broadcaster 777) and a Kick-login one that linked the Twitch channel
+// "LinkedChan" (broadcaster 4242, ADR-0016). The Kick account's users row carries the Twitch id
+// as well, as linking records it, and its username is the Kick name, not a Twitch login. Its
+// older "RenamedAway" row is the login the channel had before a rename.
+func newLinkedAccountHandler(t *testing.T) (*miniredis.Miniredis, *redis.Client, *Handler) {
+	t.Helper()
+	mr, rc, h := newStatusTestHandler(t)
+	h.db = startStreamOnlineTestDB(t)
+	if _, err := h.db.Exec(context.Background(), `
+		CREATE TABLE users (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			twitch_id VARCHAR(50) UNIQUE,
+			username VARCHAR(50) NOT NULL,
+			auth_provider VARCHAR(20) NOT NULL,
+			created_at TIMESTAMP DEFAULT NOW());
+		CREATE TABLE twitch_oauth_tokens (
+			user_id UUID NOT NULL REFERENCES users(id),
+			twitch_user_id VARCHAR(50) NOT NULL,
+			twitch_login VARCHAR(100) NOT NULL,
+			created_at TIMESTAMP NOT NULL DEFAULT NOW());
+		INSERT INTO users (twitch_id, username, auth_provider) VALUES
+			('777', 'TwitchLogin', 'twitch'),
+			('4242', 'kick_name', 'kick');
+		INSERT INTO twitch_oauth_tokens (user_id, twitch_user_id, twitch_login, created_at)
+			SELECT id, '4242', l.login, l.created_at
+			FROM users, (VALUES ('RenamedAway', NOW() - INTERVAL '1 year'), ('LinkedChan', NOW())) AS l(login, created_at)
+			WHERE username = 'kick_name'`); err != nil {
+		t.Fatalf("seed accounts: %v", err)
+	}
+	return mr, rc, h
+}
+
+// postWebhook delivers body the way Twitch does, signed with the webhook secret and typed by
+// header, so the request also passes signature verification and message-type routing.
+func postWebhook(t *testing.T, h *Handler, messageType string, body []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	const messageID = "msg-1"
+	timestamp := time.Now().UTC().Format(time.RFC3339Nano)
+	mac := hmac.New(sha256.New, h.secret)
+	mac.Write([]byte(messageID + timestamp + string(body)))
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/webhooks/eventsub", bytes.NewReader(body))
+	c.Request.Header.Set("Twitch-Eventsub-Message-Id", messageID)
+	c.Request.Header.Set("Twitch-Eventsub-Message-Timestamp", timestamp)
+	c.Request.Header.Set("Twitch-Eventsub-Message-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	c.Request.Header.Set("Twitch-Eventsub-Message-Type", messageType)
+	h.HandleEventSubWebhook(c)
+	return w
+}
+
+// wantChatStatus fails unless the next platform:status publish is state for channelID, the exact
+// (lowercased) overlay_chat_sources.channel_id api-gateway matches a status against.
+func wantChatStatus(t *testing.T, ch <-chan *redis.Message, channelID, state string) {
+	t.Helper()
+	select {
+	case m := <-ch:
+		var s status.Message
+		if err := json.Unmarshal([]byte(m.Payload), &s); err != nil {
+			t.Fatalf("unmarshal status payload: %v (payload=%q)", err, m.Payload)
+		}
+		if s.Platform != "twitch" || s.ChannelID != channelID || s.Status != state {
+			t.Fatalf("status = %+v, want platform=twitch channel_id=%s status=%s", s, channelID, state)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("no platform:status %q published for %s", state, channelID)
+	}
+}
+
+// Twitch verifying channel.chat.message is the only "connected" a channel gets before its first
+// chat message, so a quiet channel whose verification publishes nothing looks broken in the
+// monitor. The broadcaster id has to resolve for an account that logged in with another platform
+// and linked Twitch, not only for a Twitch login (issue #1162).
+func TestHandleChallenge_PublishesConnectedForLinkedAccount(t *testing.T) {
+	_, rc, h := newLinkedAccountHandler(t)
+	ch := subscribePlatformStatus(t, rc)
+
+	for _, tc := range []struct{ name, broadcasterID, channelID string }{
+		{"twitch-login account", "777", "twitchlogin"},
+		{"linked account", "4242", "linkedchan"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]interface{}{
+				"challenge": "pong",
+				"subscription": map[string]interface{}{
+					"id":        "sub-1",
+					"type":      "channel.chat.message",
+					"status":    "webhook_callback_verification_pending",
+					"version":   "1",
+					"condition": map[string]interface{}{"broadcaster_user_id": tc.broadcasterID, "user_id": tc.broadcasterID},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			w := postWebhook(t, h, "webhook_callback_verification", body)
+			if w.Code != http.StatusOK || w.Body.String() != "pong" {
+				t.Fatalf("challenge response = %d %q, want 200 \"pong\"", w.Code, w.Body.String())
+			}
+			wantChatStatus(t, ch, tc.channelID, "connected")
+		})
+	}
+}
+
+// A revoked chat subscription stops delivering, so the indicator must clear and the ownership
+// claim must go for a linked account too.
+func TestHandleRevocation_PublishesOfflineForLinkedAccount(t *testing.T) {
+	mr, rc, h := newLinkedAccountHandler(t)
+	ch := subscribePlatformStatus(t, rc)
+	if err := h.claims.Claim(context.Background(), "linkedchan", "4242"); err != nil {
+		t.Fatal(err)
+	}
+
+	postWebhook(t, h, "revocation", revocationBody(t, "channel.chat.message", "4242"))
+
+	wantChatStatus(t, ch, "linkedchan", "offline")
+	if mr.Exists(twitchchat.ClaimKey("linkedchan")) {
+		t.Fatal("chat-ownership claim still held after the linked account's chat subscription was revoked")
 	}
 }
 

@@ -19,11 +19,11 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ChatPanel } from '@/components/overlay/ChatPanel'
 import { DEFAULT_VIEW_PREFS } from '@/app/overlay/[id]/view/viewPrefs'
-import type { ViewItem } from '@/lib/utils/overlayViewModel'
+import type { ModEntryData, ViewItem } from '@/lib/utils/overlayViewModel'
 
 // jsdom may lack window.matchMedia; useReducedMotion (mounted via
 // MessageAttachments in every row) calls it. Static non-matching stub.
@@ -107,6 +107,56 @@ describe('ChatPanel', () => {
     render(<ChatPanel items={[item('1', 'spam', { kind: 'timeout', banDuration: 600 })]} />)
     expect(screen.getByText('spam')).toBeInTheDocument() // still visible
     expect(screen.getByText(/timed out/i)).toBeInTheDocument()
+  })
+})
+
+describe('ChatPanel inline AutoMod holds', () => {
+  // jsdom doesn't implement SVG geometry (same stub as ChatRow.test.tsx).
+  ;(SVGElement.prototype as unknown as { getTotalLength: () => number }).getTotalLength = () => 0
+
+  function hold(heldMessageId: string, at = 100): ModEntryData {
+    return {
+      kind: 'automod',
+      action: 'automod_hold',
+      heldMessageId,
+      heldText: 'something rude',
+      channelId: 'c1',
+      username: 'chatter',
+      source: 'live',
+      at,
+    }
+  }
+
+  const automod = {
+    canResolve: true,
+    isBusy: () => false,
+    onDecision: vi.fn(),
+  }
+
+  it('renders a pending hold inline with approve and deny buttons that call the API wiring', () => {
+    render(<ChatPanel items={[item('1', 'hello')]} automodHolds={[hold('h1')]} automod={automod} />)
+    expect(screen.getByText(/something rude/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve held message' }))
+    expect(automod.onDecision).toHaveBeenCalledWith(
+      expect.objectContaining({ heldMessageId: 'h1' }),
+      'approve'
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Deny held message' }))
+    expect(automod.onDecision).toHaveBeenCalledWith(
+      expect.objectContaining({ heldMessageId: 'h1' }),
+      'deny'
+    )
+  })
+
+  it('renders no buttons when canResolve is false', () => {
+    render(
+      <ChatPanel
+        items={[item('1', 'hello')]}
+        automodHolds={[hold('h1')]}
+        automod={{ ...automod, canResolve: false }}
+      />
+    )
+    expect(screen.queryByRole('button', { name: 'Approve held message' })).not.toBeInTheDocument()
   })
 })
 

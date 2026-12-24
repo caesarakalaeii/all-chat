@@ -290,6 +290,19 @@ export const viewerOverlay = {
     sharedBadge: 'shared',
   },
 
+  // Approve/deny on a pending Twitch AutoMod hold (monitor chat rows, activity
+  // rows and the owner's OBS overlay).
+  automod: {
+    approve: 'Approve held message',
+    deny: 'Deny held message',
+    approved: 'Held message approved',
+    denied: 'Held message denied',
+    // Twitch no longer holds the message pending: someone else resolved it, or
+    // it expired between the frame and the click.
+    notPending: 'Already resolved or expired',
+    resolveFailed: 'Could not resolve the held message',
+  },
+
   observability: {
     sources: 'Sources ({count})',
     configuredEvents: 'Configured Events',
@@ -338,6 +351,8 @@ export const viewerOverlay = {
     eventYoutubeSubscribers: 'YouTube Subscribers',
     eventKickSubs: 'Kick Subs',
     eventKickGifts: 'Kick Gifts',
+    eventKickHosts: 'Kick Hosts',
+    eventKickFollows: 'Kick Follows',
     eventTiktokLikes: 'TikTok Likes',
     eventTiktokGifts: 'TikTok Gifts',
     eventTiktokFollows: 'TikTok Follows',
@@ -497,10 +512,10 @@ export const viewerOverlay = {
     comingSoonFor: '(coming soon for {platform})',
 
     // The scope note is not padding: the consent screen asks for
-    // moderator:manage:automod, which on a read-only feature looks like a
-    // mistake and gets declined.
+    // moderator:manage:automod, which is what lets All-Chat show each held
+    // message and resolve it with one click.
     modLogOptIn:
-      'Show Twitch moderation actions and AutoMod holds in this activity feed. Twitch requires an AutoMod \u201cmanage\u201d permission to send us held messages at all \u2014 All-Chat only reads them; there are no approve/deny buttons yet.',
+      'Show Twitch moderation actions and AutoMod holds in this activity feed. Twitch requires an AutoMod \u201cmanage\u201d permission to send us held messages at all \u2014 with it, you can approve or deny each hold while it waits.',
     enableModLog: 'Show moderation & AutoMod events',
 
     // The consent grants only channel:read:ads (a read), so the copy spells out the
@@ -569,6 +584,23 @@ export const viewerOverlay = {
       "Discord's role hierarchy blocks this \u2014 your highest role has to sit above theirs",
     botMissingPermission:
       "The All-Chat bot wasn't given this Discord permission \u2014 ask the streamer to re-invite it",
+    streamInfoTitle: 'Stream info',
+    streamInfoTitleLabel: 'Stream title',
+    streamInfoTitlePlaceholder: 'What your stream is about right now',
+    streamInfoCategoryLabel: 'Category',
+    streamInfoCategoryPlaceholder: 'Search categories',
+    streamInfoApplyCategory: 'Apply category',
+    streamInfoDescriptionLabel: 'Description',
+    streamInfoNotEnabled: 'Stream info editing is not enabled for {platform} here yet.',
+    streamInfoEnableAction: 'Enable stream info editing',
+    streamInfoSaved: 'Stream info saved',
+    streamInfoSaveFailed: 'Could not save stream info',
+    streamInfoReauthNeeded: '{platform} needs you to re-authorize to change stream info',
+    streamInfoNotLive: 'YouTube reports the stream is not live, so the title could not be changed',
+    streamInfoRateLimited: 'Too many changes in a row, please wait a moment',
+    streamInfoPlatformFailed: '{platform} refused the change, please try again',
+    streamInfoSave: 'Save',
+    streamInfoSaving: 'Saving…',
   },
 
   // Dock mode (`?dock=1`): the monitor rendered as an OBS/Streamlabs custom

@@ -81,13 +81,14 @@ func TestModlogScopesAreReturnedInDeclarationOrderWithoutDuplicates(t *testing.T
 		"a repeated action must not duplicate its scopes")
 }
 
-// moderator:manage:automod looks wrong on a read-only feature and a future cleanup will try to
-// remove it. Twitch requires it to create an automod.message.hold subscription; there is no
-// read-only alternative, and without it the AutoMod panel has no events to show.
+// moderator:manage:automod looks like a mistake next to eight read scopes and a future
+// cleanup will try to remove it. Twitch requires it to create an automod.message.hold
+// subscription (no read-only alternative), and moderation-service's automod resolve
+// needs the same scope — one consent covers the feed and the approve/deny buttons.
 func TestModlogKeepsAutomodManageBecauseTheHoldSubscriptionNeedsIt(t *testing.T) {
 	assert.Contains(t, ModerationScopesForActions([]string{"modlog"}), "moderator:manage:automod",
 		"automod.message.hold cannot be subscribed to without moderator:manage:automod, "+
-			"even though this feature only reads AutoMod events")
+			"and it is also the scope the AutoMod approve/deny write path needs")
 }
 
 func TestGetAuthURLWithScopes(t *testing.T) {

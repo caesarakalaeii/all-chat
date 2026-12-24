@@ -78,7 +78,7 @@ export const onboarding = {
     ttsBody: 'Read chat aloud. Browser voices are free; ElevenLabs voices are Premium.',
     moderationTitle: 'Moderate from your overlay',
     moderationBody:
-      'Delete, timeout, ban and unban from the Monitor View button at the top of the editor. Full controls on Twitch, Kick and Discord; timeout and ban on YouTube. (Premium)',
+      'Delete, timeout, ban and unban from the Monitor View button at the top of the editor. Full controls on Twitch, Kick and Discord; timeout and ban on YouTube; one-click approve or deny for Twitch AutoMod holds. (Premium)',
     moderatorsTitle: 'Let your mods help',
     moderatorsBody:
       'Hand the Monitor View to your existing moderators under Moderators. They act with their own platform accounts, and they never need Premium themselves. (Premium)',
@@ -124,12 +124,15 @@ export const onboarding = {
     flairsTitle: 'Viewer flairs',
     flairsBody:
       'Premium cosmetics for chatters, like animated name gradients, under Flairs in the navigation.',
+    streamInfoTitle: 'Stream info editing',
+    streamInfoBody:
+      "Change your stream's title and category right from the Monitor View, on Twitch and Kick; on YouTube the title (and description). Let a trusted moderator do it under Moderators. (Premium)",
     streamDeckTitle: 'Stream Deck buttons',
     streamDeckBody:
       'Drive polls, predictions and canned messages from a physical button. Link a Stream Deck or StreamController under Paired devices — nothing to copy or paste. Starting a poll or prediction is still Premium.',
-    languageTitle: 'Use All-Chat in German',
+    languageTitle: 'Use All-Chat in your language',
     languageBody:
-      'Switch the interface language under Settings. German is the first language beyond English, and the choice is remembered per browser.',
+      'Switch the interface language under Settings. German, French and Spanish are available, and the choice is remembered per browser.',
     // Beta-tester surface (ADR-0063): only rendered when the viewer holds the
     // beta-tester role, so the copy names the role, not the price.
     translateTitle: 'Help translate All-Chat',

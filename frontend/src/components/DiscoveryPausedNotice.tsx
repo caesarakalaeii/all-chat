@@ -38,7 +38,8 @@ export function hasPausedDiscovery(sources: ChatSource[] | undefined): boolean {
 /**
  * DiscoveryPausedNotice warns on an overlay card that one of its channels has parked its
  * stream discovery, and links to the chat monitor — the only place Rediscover exists, and
- * the only thing that clears the park (a browser-source refresh does not).
+ * the only manual way to clear the park (a browser-source refresh does not; Twitch going
+ * live on the same overlay clears it on its own).
  *
  * Renders nothing unless a source explicitly reports 'paused'. There is deliberately no
  * "all connected" counterpart: the dashboard cannot open a demand-bearing WebSocket to

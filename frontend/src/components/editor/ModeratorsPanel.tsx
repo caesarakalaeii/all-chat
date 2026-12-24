@@ -213,6 +213,18 @@ export function ModeratorsPanel({ overlayId }: { overlayId: string }) {
     }
   }
 
+  const handleToggleChannelInfo = async (grant: ModeratorGrant, enabled: boolean) => {
+    setRowError(null)
+    try {
+      // ADR-0095: a per-grant opt-in, off by default. Absent = leave alone, so
+      // the flag is always sent explicitly.
+      await moderationApi.updateGrant(overlayId, grant.id, { channel_info: enabled })
+      await reload()
+    } catch {
+      setRowError(t('moderation.row.channelInfoChangeFailed', { name: grantName(t, grant) }))
+    }
+  }
+
   const handleRevoke = async () => {
     if (!revoking) return
     const name = grantName(t, revoking)
@@ -318,6 +330,7 @@ export function ModeratorsPanel({ overlayId }: { overlayId: string }) {
               grant={grant}
               onToggleLeg={(platform, enabled) => void handleToggleLeg(grant, platform, enabled)}
               onToggleAction={(action) => void handleToggleAction(grant, action)}
+              onToggleChannelInfo={(enabled) => void handleToggleChannelInfo(grant, enabled)}
               onRemove={() => setRevoking(grant)}
             />
           ))}
@@ -393,10 +406,17 @@ interface ModeratorRowProps {
   grant: ModeratorGrant
   onToggleLeg: (platform: DelegatablePlatform, enabled: boolean) => void
   onToggleAction: (action: ModerationAction) => void
+  onToggleChannelInfo: (enabled: boolean) => void
   onRemove: () => void
 }
 
-function ModeratorRow({ grant, onToggleLeg, onToggleAction, onRemove }: ModeratorRowProps) {
+function ModeratorRow({
+  grant,
+  onToggleLeg,
+  onToggleAction,
+  onToggleChannelInfo,
+  onRemove,
+}: ModeratorRowProps) {
   const t = useTranslations()
   const name = grantName(t, grant)
   const legs = new Map(grant.platforms.map((leg) => [leg.platform, leg]))
@@ -470,6 +490,27 @@ function ModeratorRow({ grant, onToggleLeg, onToggleAction, onRemove }: Moderato
           )
         })}
       </ul>
+
+      {/* ADR-0095: stream info editing. A separate opt-in rather than an entry in
+          `actions`, so ticking it never widens the moderator's own consent
+          screen: the write runs with the STREAMER's credential (no platform
+          offers a delegated channel-edit scope), which is what makes this the
+          documented owner-credential exception. */}
+      <div className="mt-3 flex items-start gap-2">
+        <Switch.Root
+          checked={grant.channel_info === true}
+          aria-label={t('moderation.row.channelInfoToggleLabel', { name })}
+          onCheckedChange={(next: boolean) => onToggleChannelInfo(next)}
+        >
+          <Switch.Thumb />
+        </Switch.Root>
+        <div className="min-w-0">
+          <span className="text-xs text-text-sub">{t('moderation.row.channelInfoLabel')}</span>
+          {grant.channel_info === true && (
+            <p className="text-xs text-text-dim">{t('moderation.row.channelInfoNote')}</p>
+          )}
+        </div>
+      </div>
     </li>
   )
 }

@@ -134,7 +134,7 @@ async function rollCycle(page: Page, msBeforeRestart: number[]) {
 }
 
 test('the roll starts below the screen and scrolls up', async ({ page }) => {
-  await boot(page, { scroll_speed: 100, display_duration_seconds: 60 })
+  await boot(page, { scroll_speed: 100 })
   await expect(page.getByRole('heading', { level: 1 })).toBeAttached()
 
   const first = await headingTop(page)
@@ -145,7 +145,7 @@ test('the roll starts below the screen and scrolls up', async ({ page }) => {
 test('the roll holds its end for the restart delay, then starts over from below the screen', async ({
   page,
 }) => {
-  await boot(page, { scroll_speed: 100, display_duration_seconds: 10, restart_delay_seconds: 120 })
+  await boot(page, { scroll_speed: 100, restart_delay_seconds: 120 })
 
   const {
     boxes: [scrolling, holding, restarted],
@@ -155,13 +155,18 @@ test('the roll holds its end for the restart delay, then starts over from below 
   expect(restarted.top).toBeCloseTo(720, 0)
 })
 
-test('with a short restart delay the roll still runs the whole display duration', async ({
+test('without a restart delay the roll starts over as soon as its last line reaches the bottom', async ({
   page,
 }) => {
-  await boot(page, { scroll_speed: 100, display_duration_seconds: 300, restart_delay_seconds: 5 })
+  await boot(page, { scroll_speed: 100, restart_delay_seconds: 0 })
 
-  const { cycleMs } = await rollCycle(page, [])
-  expect(cycleMs).toBe(300_000)
+  const {
+    cycleMs,
+    boxes: [ending],
+  } = await rollCycle(page, [1])
+  // The cycle is the pass alone at 100 px/s, with no minimum length to wait out.
+  expect(cycleMs).toBeCloseTo((ending.bottom - ending.top) * 10, -2)
+  expect(ending.bottom).toBeCloseTo(720, 0)
 })
 
 test('clips play as the MP4 from Twitch, with sound unless muted, and advance when one ends', async ({
@@ -189,7 +194,7 @@ test('clips play as the MP4 from Twitch, with sound unless muted, and advance wh
 
 test('clips fall back to the muted clip embed when the lookup fails', async ({ page }) => {
   await mockClipLookup(page, false)
-  await boot(page, { scroll_speed: 50, display_duration_seconds: 60, clips_enabled: true })
+  await boot(page, { scroll_speed: 50, clips_enabled: true })
 
   const player = page.locator('iframe[src^="https://clips.twitch.tv/embed"]')
   await expect(player).toHaveAttribute('src', /clip=ClipOne/)

@@ -273,7 +273,16 @@ export interface WsEnvelope {
 export type EnvelopeClassification =
   | { kind: 'replay'; deletions: DeletionMetadata[] }
   | { kind: 'deletion'; deletion: DeletionMetadata }
-  | { kind: 'modAction'; metadata: Record<string, unknown> }
+  | {
+      kind: 'modAction'
+      metadata: Record<string, unknown>
+      /**
+       * The unified message's channel_id (e.g. the Twitch broadcaster login a
+       * mod_action frame rode on). Not part of `metadata`: consumers need it
+       * to target per-channel actions such as resolving an AutoMod hold.
+       */
+      channelId?: string
+    }
   | { kind: 'chat'; message: ChatMessage }
   | { kind: 'update'; message: ChatMessage }
   | { kind: 'status'; status: PlatformStatus }
@@ -312,7 +321,11 @@ export function classifyEnvelope(envelope: WsEnvelope | null | undefined): Envel
       // Twitch moderation-log and AutoMod frames: an event, but never an item in
       // the feed — the monitor renders them in its moderation log instead.
       if (data.event?.type === 'mod_action') {
-        return { kind: 'modAction', metadata: data.event.metadata as Record<string, unknown> }
+        return {
+          kind: 'modAction',
+          metadata: data.event.metadata as Record<string, unknown>,
+          channelId: data.channel_id,
+        }
       }
       return { kind: 'chat', message: data }
     }

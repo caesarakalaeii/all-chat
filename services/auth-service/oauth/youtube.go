@@ -102,10 +102,13 @@ func (y *YouTubeOAuth) GetAuthURL(state string) string {
 //
 // One scope covers both supported actions: timeout and ban are the same liveChatBans.insert call
 // with a different ban type. Delete and unban are absent because YouTube offers no usable id for
-// them (see moderation-service/clients/youtube.go), not because they need another scope.
+// them (see moderation-service/clients/youtube.go), not because they need another scope. The
+// pseudo-action "channel_info" (editing the live broadcast's title/description, ADR-0095) also
+// runs on force-ssl; it is owner-credential and already granted by moderation.
 var youtubeModerationScopeByAction = map[string]string{
-	"timeout": "https://www.googleapis.com/auth/youtube.force-ssl",
-	"ban":     "https://www.googleapis.com/auth/youtube.force-ssl",
+	"timeout":      "https://www.googleapis.com/auth/youtube.force-ssl",
+	"ban":          "https://www.googleapis.com/auth/youtube.force-ssl",
+	"channel_info": "https://www.googleapis.com/auth/youtube.force-ssl",
 }
 
 // YouTubeModerationScopesForActions returns the deduped, minimal set of YouTube scopes

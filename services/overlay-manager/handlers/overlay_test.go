@@ -532,6 +532,78 @@ func TestOverlayHandler_HandleUpdateOverlay(t *testing.T) {
 	}
 }
 
+// A rename arriving from the editor carries whatever the streamer typed,
+// including the spaces they did not mean to type. Without a trim, "   " passes
+// the model's non-empty check and persists an overlay with a name that renders
+// as nothing anywhere it is listed.
+func TestOverlayHandler_HandleUpdateOverlay_RejectsBlankName(t *testing.T) {
+	userID := uuid.New().String()
+	overlayID := uuid.New().String()
+
+	tests := []struct {
+		name           string
+		requestName    string
+		wantStatusCode int
+		// Empty means the handler must not reach the repository at all.
+		wantStoredName string
+	}{
+		{
+			name:           "empty name is refused",
+			requestName:    "",
+			wantStatusCode: http.StatusBadRequest,
+		},
+		{
+			name:           "whitespace-only name is refused",
+			requestName:    "   ",
+			wantStatusCode: http.StatusBadRequest,
+		},
+		{
+			name:           "surrounding whitespace is trimmed off a real name",
+			requestName:    "  New name  ",
+			wantStatusCode: http.StatusOK,
+			wantStoredName: "New name",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var storedName string
+			updateCalled := false
+			repo := &mockOverlayRepository{
+				getByIDAndUserIDFunc: func(ctx context.Context, id, uid string) (*models.Overlay, error) {
+					return &models.Overlay{ID: id, UserID: uid, Name: "Old Name"}, nil
+				},
+				updateFunc: func(ctx context.Context, overlay *models.Overlay) error {
+					updateCalled = true
+					storedName = overlay.Name
+					return nil
+				},
+			}
+
+			router := setupTestRouter()
+			handler := NewOverlayHandler(repo, nil, nil)
+			router.PUT("/overlays/:id", func(c *gin.Context) {
+				c.Set("user_id", userID)
+				handler.HandleUpdateOverlay(c)
+			})
+
+			body, _ := json.Marshal(map[string]interface{}{"name": tt.requestName})
+			req := httptest.NewRequest(http.MethodPut, "/overlays/"+overlayID, bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+
+			router.ServeHTTP(w, req)
+
+			assert.Equal(t, tt.wantStatusCode, w.Code)
+			if tt.wantStoredName == "" {
+				assert.False(t, updateCalled, "a refused rename must not touch the overlay")
+				return
+			}
+			assert.Equal(t, tt.wantStoredName, storedName)
+		})
+	}
+}
+
 func TestOverlayHandler_HandleDeleteOverlay(t *testing.T) {
 	userID := uuid.New().String()
 	overlayID := uuid.New().String()

@@ -38,8 +38,16 @@ export const ALERT_EVENT_TYPES = [
   'gift',
   'share',
   'tiktok_subscription',
+  // Profile key only: a TikTok follow is published as 'follow' (shared/alerts
+  // ProfileEventType maps it) so it can be styled apart from a Twitch follow.
+  'tiktok_follow',
   'power_up',
   'gift_received',
+  'kick_subscription',
+  'kick_gift_subscription',
+  'kick_host',
+  'kick_kicks',
+  'kick_follow',
   // A chat command's image, sound and text (ADR-0080).
   'chat_command',
 ] as const

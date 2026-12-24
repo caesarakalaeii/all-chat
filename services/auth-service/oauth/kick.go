@@ -102,9 +102,9 @@ func (k *KickOAuth) GetAuthURL(state string) string {
 	params.Set("response_type", "code")
 	params.Set("redirect_uri", k.redirectURL)
 	params.Set("state", state)
-	// Streamer flow only needs `user:read` for identity. `chat:read` is
-	// unused — kick-listener consumes chat over WebSocket without an OAuth
-	// gate. `channel:read` had no caller. See ADR 0012.
+	// Streamer flow only needs `user:read` for identity. `chat:read` is unused —
+	// kick-listener consumes chat over WebSocket without an OAuth gate.
+	// `channel:read` is requested only by the channel_info re-consent (ADR-0095). See ADR 0012.
 	params.Set("scope", "user:read")
 	params.Set("code_challenge", codeChallenge)
 	params.Set("code_challenge_method", "S256")
@@ -122,7 +122,7 @@ func (k *KickOAuth) GetAuthURL(state string) string {
 // re-consent (alongside moderation:ban), never bundled into login/add-source.
 const KickSendScope = "chat:write"
 
-// kickModerationScopeByAction maps a moderation action to the Kick OAuth scope it
+// kickModerationScopeByAction maps a moderation action to the Kick OAuth scopes it
 // requires. Kick splits moderation across two scopes: ban/timeout/unban behind
 // moderation:ban, and single-message delete behind moderation:chat_message:manage
 // (DELETE /public/v1/chat/{message_id}). Requested ONLY through the opt-in moderation
@@ -131,23 +131,29 @@ const KickSendScope = "chat:write"
 // Because they are separate grants, a streamer who consented before delete existed holds
 // only moderation:ban — enabling delete asks them to re-consent for the second scope, and
 // until they do their token legitimately cannot delete.
-var kickModerationScopeByAction = map[string]string{
-	"delete":  "moderation:chat_message:manage",
-	"timeout": "moderation:ban",
-	"ban":     "moderation:ban",
-	"unban":   "moderation:ban",
+//
+// The pseudo-action "channel_info" (editing the stream's title/category, ADR-0095) is
+// owner-credential and requests channel:read + channel:write.
+var kickModerationScopeByAction = map[string][]string{
+	"delete":       {"moderation:chat_message:manage"},
+	"timeout":      {"moderation:ban"},
+	"ban":          {"moderation:ban"},
+	"unban":        {"moderation:ban"},
+	"channel_info": {"channel:read", "channel:write"},
 }
 
 // KickModerationScopesForActions returns the deduped, minimal set of Kick scopes the
-// given moderation actions require. Unknown actions (incl. "delete", unsupported on
-// Kick) are ignored, so an empty/garbage query yields no scopes (the caller rejects it).
+// given moderation actions require. Unknown actions are ignored, so an empty/garbage
+// query yields no scopes (the caller rejects it).
 func KickModerationScopesForActions(actions []string) []string {
 	seen := make(map[string]bool)
-	out := make([]string, 0, 1)
+	out := make([]string, 0, 2)
 	for _, a := range actions {
-		if scope, ok := kickModerationScopeByAction[a]; ok && !seen[scope] {
-			seen[scope] = true
-			out = append(out, scope)
+		for _, scope := range kickModerationScopeByAction[a] {
+			if !seen[scope] {
+				seen[scope] = true
+				out = append(out, scope)
+			}
 		}
 	}
 	return out
@@ -241,9 +247,9 @@ func (k *KickOAuth) GetAuthURLWithPKCE(state string) (authURL string, codeVerifi
 	params.Set("response_type", "code")
 	params.Set("redirect_uri", k.redirectURL)
 	params.Set("state", state)
-	// Streamer flow only needs `user:read` for identity. `chat:read` is
-	// unused — kick-listener consumes chat over WebSocket without an OAuth
-	// gate. `channel:read` had no caller. See ADR 0012.
+	// Streamer flow only needs `user:read` for identity. `chat:read` is unused —
+	// kick-listener consumes chat over WebSocket without an OAuth gate.
+	// `channel:read` is requested only by the channel_info re-consent (ADR-0095). See ADR 0012.
 	params.Set("scope", "user:read")
 	params.Set("code_challenge", codeChallenge)
 	params.Set("code_challenge_method", "S256")

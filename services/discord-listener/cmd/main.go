@@ -89,7 +89,7 @@ func (r *redisChannelRegistry) ListConfiguredChannels(ctx context.Context) (map[
 	result := make(map[string]string)
 	var cursor uint64
 	for {
-		keys, next, err := r.client.Scan(ctx, cursor, "discord:channels:*", 100).Result()
+		keys, next, err := r.client.Scan(ctx, cursor, "discord:channels:*", 5000).Result()
 		if err != nil {
 			return nil, fmt.Errorf("registry scan failed: %w", err)
 		}

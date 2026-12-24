@@ -39,7 +39,7 @@ vi.mock('undici', () => ({
 }));
 
 /**
- * The mode-gated signer-construction rules (PR 2 plan ruling 6) and the
+ * The mode-gated signer-construction rules and the
  * fallback predicate that encodes them. The euler+URL and shadow+URL rows
  * are regression guards for PRE-EXISTING behaviour: the k8s default runs
  * euler WITH TIKTOK_SIGNER_URL set and relies on the SelfSigner for lane
@@ -72,13 +72,13 @@ describe('pickSignClients', () => {
   });
 
   it('gives the PureNodeSigner the configured per-pod WS-connect budget', async () => {
-    // The budget is enforced per pod but spent against ONE leased session,
-    // so a two-replica rollout must be able to halve it. Asserted through
-    // the signer's own refusal point rather than a field: the budget is
-    // only meaningful as "the Nth connect this hour is refused".
+    // Asserted through the signer's own refusal point rather than a field:
+    // the budget is only meaningful as "the Nth connect in a row is
+    // refused, and for this long".
     const { pureNodeSigner } = pickSignClients('pure-node', {
       ...URL_DEPS,
-      maxWsConnectsPerHour: 2
+      maxWsConnectsPerHour: 6,
+      wsConnectBurst: 2
     });
     const connect = (roomId: string): Promise<unknown> =>
       pureNodeSigner!.sign({ roomId, username: 'someone', userAgent: 'test-ua' });
@@ -86,6 +86,26 @@ describe('pickSignClients', () => {
     await connect('a');
     await connect('b');
     await expect(connect('c')).rejects.toThrow(/WS connect budget exhausted/);
+  });
+
+  it('gives the PureNodeSigner the configured lease consumer key', async () => {
+    // The consumer key is the whole mechanism: without it the signer
+    // serves every pod the first servable warm room, so the fleet funnels
+    // back through one session's ~15/hour TikTok connect budget
+    // (TikTokPureNodeConnectBudgetExhausted, 2026-11-18). Asserted on the
+    // lease URL because that is the only place the key is observable —
+    // dropping it on the way to the PureNodeSigner is otherwise silent.
+    const { request } = await import('undici');
+    vi.mocked(request).mockClear();
+    const { pureNodeSigner } = pickSignClients('pure-node', {
+      ...URL_DEPS,
+      leaseConsumer: 'pod-a'
+    });
+
+    await pureNodeSigner!.sign({ roomId: 'a', username: 'someone', userAgent: 'test-ua' });
+
+    const leaseUrl = vi.mocked(request).mock.calls[0]![0] as string;
+    expect(leaseUrl).toBe('http://signer:8092/v1/session?consumer=pod-a');
   });
 
   it('no signer URL constructs nothing, in every mode', () => {
@@ -98,7 +118,7 @@ describe('pickSignClients', () => {
 });
 
 describe('fallbackPromotionAvailable', () => {
-  it('pure-node mode is available: PR 3 warms the target tab at promotion time', () => {
+  it('pure-node mode is available: promotion warms the target tab on the signer', () => {
     // The relay (GET /v1/stream/:username) attaches to a pool tab; pure-node
     // leases a warm-CLASSIC-room session that never creates one for the
     // target room, so promotion warms it first (sign/warm-target-tab.ts).

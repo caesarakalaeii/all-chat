@@ -163,3 +163,24 @@ func TestGrantedYouTubeChannelAccess(t *testing.T) {
 		})
 	}
 }
+
+// channel_info (stream title/category editing, ADR-0095) is an owner-only pseudo-action:
+// the shared scope mappers accept it, but it must never reach a moderator's consent screen
+// and must never weaken a moderation consent request.
+func TestChannelInfoIsOwnerOnlyReconsent(t *testing.T) {
+	// Each platform's mapper resolves the pseudo-action to its channel-info scope(s).
+	assert.Equal(t, []string{"channel:manage:broadcast"}, oauth.ModerationScopesForActions([]string{"channel_info"}))
+	assert.ElementsMatch(t, []string{"channel:read", "channel:write"}, oauth.KickModerationScopesForActions([]string{"channel_info"}))
+	assert.Equal(t, []string{"https://www.googleapis.com/auth/youtube.force-ssl"}, oauth.YouTubeModerationScopesForActions([]string{"channel_info"}))
+
+	// The moderator consent path filters it out — only truly delegatable actions survive.
+	assert.Equal(t, []string{"ban"}, filterDelegatableActions([]string{"channel_info", "ban"}))
+	assert.Empty(t, filterDelegatableActions([]string{"channel_info"}))
+
+	// A moderation consent that also carries channel_info is not turned into a downgrade:
+	// the union still covers the prior grant.
+	assert.False(t, wouldDowngradeScopes(
+		[]string{scopeChat},
+		[]string{scopeChat, scopeBan, "channel:manage:broadcast"},
+	))
+}

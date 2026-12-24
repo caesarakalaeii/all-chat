@@ -28,6 +28,7 @@ import { InvalidResponseCompositeError, TikTokLiveConnection } from 'tiktok-live
 import { Logger } from '../types/logger.js';
 import { assertValidTikTokUsername } from '../types/validation.js';
 import type { UsRelay } from './us-relay.js';
+import { classifyStatusFailure, EgressBlockTracker } from '../coordination/egress-handoff.js';
 
 /**
  * Result of a live status check
@@ -60,6 +61,9 @@ export class TikTokStatusChecker {
   // Handles the EU lookup cannot see but the US relay can. Checked through the
   // relay first so they do not pay for three failing EU requests every time.
   private readonly relayOnly: Set<string> = new Set();
+  // Whether TikTok is refusing this pod's egress on the live-status routes
+  // (all-403 composites in a row); index.ts hands offline rooms off on it.
+  private readonly egress = new EgressBlockTracker();
 
   // Dynamic TTL based on result type
   private readonly liveTTLMs: number = 5000;     // 5 seconds - stream could end
@@ -121,6 +125,7 @@ export class TikTokStatusChecker {
       // Lightweight live check (no WebSocket connection)
       this.logger.debug('Performing live status check', { username });
       const isLive = await connection.fetchIsLive();
+      this.egress.record('ok');
 
       // Determine dynamic TTL based on result
       // Live: 5s (stream could end), Offline: 15s (less critical)
@@ -165,6 +170,7 @@ export class TikTokStatusChecker {
       // username) live in config.requestErrs.
       const subErrors = error instanceof InvalidResponseCompositeError ? (error.config.requestErrs ?? []) : [];
       const subMessages = subErrors.map((e: unknown) => (e instanceof Error ? e.message : String(e))).filter(Boolean);
+      this.egress.record(classifyStatusFailure(subMessages));
 
       if (this.relay && subMessages.some((m) => m.includes('user_not_found'))) {
         try {
@@ -184,6 +190,11 @@ export class TikTokStatusChecker {
 
       return this.recordError(username, error, subMessages.join(' | '));
     }
+  }
+
+  /** Whether TikTok refuses this pod's egress on the live-status routes. */
+  isEgressBlocked(): boolean {
+    return this.egress.isBlocked();
   }
 
   /** Undefined when the relay does not know the handle either. */

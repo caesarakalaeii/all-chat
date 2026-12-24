@@ -285,7 +285,7 @@ func TestCentrifugo_AnswersPingWhileHandlerBlocks(t *testing.T) {
 func TestCentrifugo_PoolsConnectionsAtCapacity(t *testing.T) {
 	f := newFakeCentrifugo(t, 2700)
 	c := newTestCentrifugo(f, nil)
-	c.maxPerConn = 2
+	c.maxPerConn = 4 // two chatrooms: each takes its chat and its gift alias
 	if err := c.Connect(); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
@@ -299,12 +299,11 @@ func TestCentrifugo_PoolsConnectionsAtCapacity(t *testing.T) {
 	}
 	second := f.nextConn(t)
 
-	got := map[string]bool{
-		subscribedChannel(t, first.nextCmd(t, "subscribe")):  true,
-		subscribedChannel(t, first.nextCmd(t, "subscribe")):  true,
-		subscribedChannel(t, second.nextCmd(t, "subscribe")): true,
+	got := map[string]bool{}
+	for _, conn := range []*fakeConn{first, first, first, first, second, second} {
+		got[subscribedChannel(t, conn.nextCmd(t, "subscribe"))] = true
 	}
-	for _, want := range []string{"chatrooms.1.v2", "chatrooms.2.v2", "chatrooms.3.v2"} {
+	for _, want := range []string{"chatrooms.1.v2", "chatroom_1", "chatrooms.2.v2", "chatroom_2", "chatrooms.3.v2", "chatroom_3"} {
 		if !got[want] {
 			t.Errorf("%s never subscribed; got %v", want, got)
 		}
@@ -344,8 +343,16 @@ func TestCentrifugo_ReconnectResubscribesWithFreshToken(t *testing.T) {
 	if again.token != "tok-2" {
 		t.Errorf("reconnect token = %q, want a fresh tok-2", again.token)
 	}
-	if ch := subscribedChannel(t, again.nextCmd(t, "subscribe")); ch != "chatrooms.7.v2" {
-		t.Fatalf("resubscribed %q, want chatrooms.7.v2", ch)
+	// A chatroom is two subscriptions (chat and gift alias), resubscribed in
+	// no particular order.
+	got := map[string]bool{}
+	for range 2 {
+		got[subscribedChannel(t, again.nextCmd(t, "subscribe"))] = true
+	}
+	for _, want := range []string{"chatrooms.7.v2", "chatroom_7"} {
+		if !got[want] {
+			t.Errorf("%s not resubscribed; got %v", want, got)
+		}
 	}
 }
 

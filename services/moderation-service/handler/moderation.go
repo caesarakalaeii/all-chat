@@ -166,17 +166,20 @@ func (OpenGate) DelegationEnabled(context.Context, string) (bool, error) { retur
 
 // Handler serves the moderation endpoints.
 type Handler struct {
-	repo       Authorizer
-	pub        DeletionEmitter
-	audit      Recorder
-	scopes     ScopeChecker
-	send       SendChecker
-	modLog     ModLogChecker
-	adBreaks   AdBreaksChecker
-	dispatch   Dispatcher
-	gate       FeatureGate
-	rediscover RediscoverPublisher // optional; nil = YouTube rediscovery unavailable
-	logger     *zap.Logger
+	repo         Authorizer
+	pub          DeletionEmitter
+	audit        Recorder
+	scopes       ScopeChecker
+	send         SendChecker
+	modLog       ModLogChecker
+	adBreaks     AdBreaksChecker
+	dispatch     Dispatcher
+	gate         FeatureGate
+	rediscover   RediscoverPublisher // optional; nil = YouTube rediscovery unavailable
+	chinfo       models.ChannelInfoDispatcher
+	chinfoScopes models.ChannelInfoScopeChecker
+	chinfoGate   models.ChannelInfoGate
+	logger       *zap.Logger
 }
 
 // New creates a moderation Handler. The feature gate defaults to OpenGate (always
@@ -185,8 +188,24 @@ func New(repo Authorizer, pub DeletionEmitter, rec Recorder, scopes ScopeChecker
 	return &Handler{
 		repo: repo, pub: pub, audit: rec, scopes: scopes, send: NoSendChecker{},
 		modLog: NoModLogChecker{}, adBreaks: NoAdBreaksChecker{}, dispatch: dispatch, gate: OpenGate{}, logger: logger,
+		chinfo: models.NoChannelInfoDispatcher{}, chinfoScopes: models.NoChannelInfoScopeChecker{},
+		chinfoGate: models.OpenChannelInfoGate{},
 	}
 }
+
+// SetChannelInfoDispatcher overrides the channel-info dispatcher (defaults to
+// NoChannelInfoDispatcher, which reports nothing editable). Call once at startup before
+// serving (ADR-0095).
+func (h *Handler) SetChannelInfoDispatcher(d models.ChannelInfoDispatcher) { h.chinfo = d }
+
+// SetChannelInfoScopeChecker overrides the channel-info capability checker (defaults to
+// NoChannelInfoScopeChecker, which reports nothing editable). Call once at startup before
+// serving.
+func (h *Handler) SetChannelInfoScopeChecker(s models.ChannelInfoScopeChecker) { h.chinfoScopes = s }
+
+// SetChannelInfoGate overrides the channel-info feature gate (defaults to
+// OpenChannelInfoGate). Call once at startup before serving.
+func (h *Handler) SetChannelInfoGate(g models.ChannelInfoGate) { h.chinfoGate = g }
 
 // SetFeatureGate overrides the moderation feature gate (ADR-0008). Call once at
 // startup before serving; the default is OpenGate.
@@ -246,6 +265,9 @@ const (
 	// (YouTube protects the chat owner and other moderators). Nobody can clear it, which is why it
 	// is not a re-consent and not a 502: the action was understood and declined.
 	codeTargetNotActionable = "target_not_actionable"
+	// codeAutoModNotPending: Twitch no longer has the held message queued (resolved elsewhere or
+	// expired). Not a failure and nobody's to fix; the row is simply done.
+	codeAutoModNotPending = "automod_not_pending"
 )
 
 // unauthorizedDenials counts refusals of callers who hold no role on the overlay.
@@ -365,6 +387,44 @@ func (h *Handler) HandleUnban(c *gin.Context) {
 	}, nil)
 }
 
+// HandleAutoMod approves or denies a Twitch AutoMod-held message. Owner-only: the
+// moderator:manage:automod scope sits on the mod-log (broadcaster) credential and
+// auth-service never delegates it, so a delegated moderator is refused with the same
+// delegation_unsupported refusal other never-delegated paths use.
+//
+// No reflect-back event: Twitch's automod.message.update webhook already resolves
+// the row in the activity feed, and there is nothing to delete either way.
+func (h *Handler) HandleAutoMod(c *gin.Context) {
+	cl := newCaller(c)
+	var req models.AutoModRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if !models.ValidAutoModDecision(req.Decision) {
+		h.deny(c, cl, req.Platform, req.ChannelID, models.ActionAutomod, http.StatusUnprocessableEntity,
+			"decision must be approve or deny")
+		return
+	}
+	if !h.authorize(c, &cl, req.Platform, req.ChannelID, models.ActionAutomod) {
+		return
+	}
+	if !cl.access.IsOwner() {
+		h.denyWithCode(c, cl, req.Platform, req.ChannelID, models.ActionAutomod, http.StatusUnprocessableEntity,
+			codeDelegationUnsupported, "moderators cannot resolve AutoMod holds — ask the streamer to handle this one")
+		return
+	}
+
+	dreq := models.DispatchRequest{
+		Platform: req.Platform, ChannelID: req.ChannelID,
+		HeldMessageID: req.HeldMessageID, AutoModDecision: req.Decision,
+	}
+	h.execute(c, cl, models.ActionAutomod, dreq, audit.Entry{
+		Platform: req.Platform, ChannelID: req.ChannelID, Action: string(models.ActionAutomod),
+		TargetMessageID: req.HeldMessageID,
+	}, nil)
+}
+
 // noRoleCapabilities is the answer for a caller who may not moderate this overlay.
 //
 // The SAME body is returned for "you hold no role here" and "this overlay does not exist", so the
@@ -430,6 +490,14 @@ func (h *Handler) HandleCapabilities(c *gin.Context) {
 		CanModerate: enabled,
 		Sources:     make([]models.SourceCapability, 0, len(sources)),
 	}
+	// The channel-info gate is keyed on the overlay OWNER like every other moderation gate
+	// (ADR-0095): a premium streamer's moderators get the feature for free, decided by the
+	// grant's channel_info flag, not by their own plan.
+	chinfoEnabled, chinfoErr := h.chinfoGate.ChannelInfoEnabled(ctx, access.OwnerUserID)
+	if chinfoErr != nil {
+		h.logger.Warn("capabilities: channel-info gate check failed; treating as disabled", zap.Error(chinfoErr))
+	}
+	caps.ChannelInfoEnabled = chinfoEnabled && chinfoErr == nil
 	if access.IsOwner() {
 		caps.ModLogGranted = h.ownerTwitchGrant(ctx, cl.userID, sources, "mod-log", h.modLog.ModLogGranted)
 		caps.AdBreaksGranted = h.ownerTwitchGrant(ctx, cl.userID, sources, "ad-break", h.adBreaks.AdBreaksGranted)
@@ -439,10 +507,10 @@ func (h *Handler) HandleCapabilities(c *gin.Context) {
 	}
 	for _, s := range sources {
 		if access.IsOwner() {
-			caps.Sources = append(caps.Sources, h.capabilityFor(ctx, cl.userID, s))
+			caps.Sources = append(caps.Sources, h.capabilityFor(ctx, cl.userID, caps.ChannelInfoEnabled, s))
 			continue
 		}
-		caps.Sources = append(caps.Sources, h.delegatedCapabilityFor(ctx, cl.userID, access, s))
+		caps.Sources = append(caps.Sources, h.delegatedCapabilityFor(ctx, cl.userID, access, caps.ChannelInfoEnabled, s))
 	}
 	c.JSON(http.StatusOK, caps)
 }
@@ -494,13 +562,25 @@ func (h *Handler) gateOpenFor(ctx context.Context, access repository.OverlayAcce
 // account for that platform (only the moderator can clear that). Chat-send is never reported —
 // moderators get no send in v1, and it is a distinct, higher-trust capability.
 func (h *Handler) delegatedCapabilityFor(
-	ctx context.Context, userID string, access repository.OverlayAccess, s repository.Source,
+	ctx context.Context, userID string, access repository.OverlayAccess, chinfoEnabled bool, s repository.Source,
 ) models.SourceCapability {
 	sc := models.SourceCapability{
 		Platform:    s.Platform,
 		ChannelID:   s.ChannelID,
 		ChannelName: s.ChannelName,
 		Actions:     []models.Action{},
+	}
+	// Channel-info rides on the OWNER's credential (ADR-0095), so the moderator's own
+	// connected account is irrelevant to it. What gates it here is the grant's channel_info
+	// flag (a separate column, deliberately not an action) plus the owner-keyed feature gate
+	// passed in by the caller.
+	if chinfoEnabled && access.ChannelInfo {
+		if ok, err := h.chinfoScopes.CanEditChannelInfo(ctx, access.OwnerUserID, s.Platform, s.ChannelID); err != nil {
+			h.logger.Warn("capabilities: channel-info scope check failed; treating as not editable",
+				zap.String("platform", s.Platform), zap.Error(err))
+		} else {
+			sc.CanEditChannelInfo = ok
+		}
 	}
 	if !models.PlatformSupported(s.Platform) {
 		sc.Reason = models.ReasonUnsupportedPlatform
@@ -606,12 +686,24 @@ func (h *Handler) discordDelegatedCapabilityFor(
 // capabilityFor computes one source's capability: unsupported platforms (TikTok) are
 // reported as such; supported platforms are moderatable only for the actions whose
 // OAuth scopes the owner has granted (else missing_scope, prompting opt-in re-consent).
-func (h *Handler) capabilityFor(ctx context.Context, userID string, s repository.Source) models.SourceCapability {
+func (h *Handler) capabilityFor(ctx context.Context, userID string, chinfoEnabled bool, s repository.Source) models.SourceCapability {
 	sc := models.SourceCapability{
 		Platform:    s.Platform,
 		ChannelID:   s.ChannelID,
 		ChannelName: s.ChannelName,
 		Actions:     []models.Action{},
+	}
+	// can_edit_channel_info is a SEPARATE capability (ADR-0095): a different OAuth scope,
+	// running with the owner's credential, behind its own feature gate. Computed up front
+	// like can_send so a source can be editable without any moderation action granted.
+	// A check failure degrades to not-editable.
+	if chinfoEnabled {
+		if ok, err := h.chinfoScopes.CanEditChannelInfo(ctx, userID, s.Platform, s.ChannelID); err != nil {
+			h.logger.Warn("capabilities: channel-info scope check failed; treating as not editable",
+				zap.String("platform", s.Platform), zap.Error(err))
+		} else {
+			sc.CanEditChannelInfo = ok
+		}
 	}
 	if !models.PlatformSupported(s.Platform) {
 		sc.Reason = models.ReasonUnsupportedPlatform
@@ -879,6 +971,19 @@ func (h *Handler) execute(c *gin.Context, cl caller, action models.Action, dreq 
 			"missing_scopes":  res.MissingScopes,
 		})
 		return
+
+	case models.DispatchAutoModNotPending:
+		// Twitch has nothing queued under that id anymore — resolved in Twitch's own
+		// tools or expired. Nothing failed and nobody can fix it; the UI marks the
+		// row resolved rather than retrying.
+		e.Outcome = audit.OutcomeAutoModNotPending
+		e.PlatformStatus = res.PlatformStatus
+		h.record(ctx, e)
+		c.JSON(http.StatusConflict, gin.H{
+			"error": "this held message was already resolved or expired",
+			"code":  codeAutoModNotPending,
+		})
+		return
 	}
 
 	// Performed or DryRun: apply the reflect-back so the message vanishes live.
@@ -955,6 +1060,26 @@ func (h *Handler) deny(c *gin.Context, cl caller, platform, channelID string, ac
 		PlatformStatus:   msg,
 	})
 	c.JSON(status, gin.H{"error": msg})
+}
+
+// denyWithCode is deny for refusals that carry a machine code the frontend switches
+// on (the body is not a strict subset of deny's, so it stays its own entry point
+// rather than growing deny a variadic that every caller must read to understand).
+func (h *Handler) denyWithCode(c *gin.Context, cl caller, platform, channelID string, action models.Action, status int, code, msg string) {
+	h.record(c.Request.Context(), audit.Entry{
+		OverlayID:        cl.overlayID,
+		ActorUserID:      cl.userID,
+		ActorRole:        cl.access.Role,
+		OnBehalfOfUserID: cl.access.OwnerUserID,
+		GrantID:          cl.access.GrantID,
+		ImpersonatedBy:   cl.impersonatedBy,
+		Platform:         platform,
+		ChannelID:        channelID,
+		Action:           string(action),
+		Outcome:          audit.OutcomeDenied,
+		PlatformStatus:   msg,
+	})
+	c.JSON(status, gin.H{"error": msg, "code": code})
 }
 
 // record writes an audit row, logging (not failing the request) on error.

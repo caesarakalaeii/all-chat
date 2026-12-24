@@ -42,11 +42,12 @@
 import { use, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { ChevronLeft, ChevronRight, X, Clipboard, Share2, Puzzle } from 'lucide-react'
+import { ChevronLeft, ChevronRight, X, Clipboard, Pencil, Share2, Puzzle } from 'lucide-react'
 import { useAuthStore } from '@/lib/stores/auth-store'
 import { GoalEditor, ListEditor } from '@/components/overlays/GoalListEditors'
 import { AlertsEditor } from '@/components/overlays/AlertsEditor'
 import { resolveOverlayKind } from '@/lib/utils/overlayKind'
+import { normalizeOverlayName } from '@/lib/utils/overlayName'
 import { overlaysApi } from '@/lib/api/overlays'
 import type { TTSConfigMetadata, ElevenLabsVoice, TestKeyResult } from '@/lib/api/overlays'
 import { startAddSourceReflow } from '@/lib/api/add-source'
@@ -231,13 +232,15 @@ function resolvedSevenTvNotice(t: TFunction, state: ResolvedSevenTvReference): s
   return t('overlayEditor.messages.seventvResolved')
 }
 
-// Entry-animation choices for new chat messages ('' = default fade + slide up).
+// Entry-animation choices for new chat messages ('' = default fade + slide up,
+// 'none' = no animation).
 // Values map to .msg-anim-* classes in globals.css via visual_settings.
 // Labels live in the catalog under `overlayEditor.messages.animation<Stem>`;
 // this list holds only the class-name values. `as const satisfies` keeps each
 // stem a string literal so a typo fails tsc at the lookup.
 const ENTRY_ANIMATION_OPTIONS = [
   { value: '', messageStem: 'Default' },
+  { value: 'none', messageStem: 'None' },
   { value: 'fly-left', messageStem: 'FlyLeft' },
   { value: 'fly-right', messageStem: 'FlyRight' },
   { value: 'fly-spring', messageStem: 'FlySpring' },
@@ -1980,6 +1983,8 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
   const isChatOverlay = overlayKind === 'chat'
   const [sources, setSources] = useState<ChatSource[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  // Draft name while the header's rename input is open; null when it is closed.
+  const [draftName, setDraftName] = useState<string | null>(null)
   const [acceptedShares, setAcceptedShares] = useState<AcceptedShare[]>([])
   const [revokeTarget, setRevokeTarget] = useState<ChatSource | null>(null)
 
@@ -2023,6 +2028,9 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
   const [messageDuration, setMessageDuration] = useState(15)
   const [disableMessageFade, setDisableMessageFade] = useState(false)
   const [invertMessageOrder, setInvertMessageOrder] = useState(false)
+  // Pending Twitch AutoMod holds render inline in the owner's chat surfaces.
+  // Absent = false (holds stay monitor-only), matching the DisplaySettings default.
+  const [showAutoModHolds, setShowAutoModHolds] = useState(false)
   // Which canvas edge the feed rests on — orthogonal to invertMessageOrder.
   const [feedAnchor, setFeedAnchor] = useState<FeedAnchor>(DEFAULT_FEED_ANCHOR)
   const [enable7tv, setEnable7tv] = useState(true)
@@ -2653,6 +2661,7 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
           if (typeof display.disable_message_fade === 'boolean')
             setDisableMessageFade(display.disable_message_fade)
           setInvertMessageOrder(display.invert_message_order === true)
+          setShowAutoModHolds(display.show_automod_holds === true)
           setFeedAnchor(parseFeedAnchor(display.feed_anchor))
 
           if (typeof config.enable_7tv === 'boolean') setEnable7tv(config.enable_7tv)
@@ -3222,6 +3231,7 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
           max_messages: maxMessages,
           disable_message_fade: disableMessageFade,
           invert_message_order: invertMessageOrder,
+          show_automod_holds: showAutoModHolds,
           feed_anchor: feedAnchor,
           platform_badge_position: visualSettings.platformBadgePosition ?? 'before',
           platform_badge_style: visualSettings.platformBadgeStyle ?? 'text',
@@ -3275,6 +3285,29 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
     } finally {
       setIsSavingConfig(false)
       setTimeout(() => setConfigAlert(null), 5000)
+    }
+  }
+
+  /**
+   * Enter and blur both land here, and Enter blurs the input, so this runs
+   * twice for one keypress — the draft is cleared first so the second call
+   * returns early.
+   */
+  async function commitRename() {
+    if (draftName === null || !overlay) return
+    const name = normalizeOverlayName(draftName)
+    setDraftName(null)
+    if (name === null || name === overlay.name) return
+
+    const previous = overlay
+    // Optimistic: the header is the only thing showing the name, and a rename
+    // that lags a round trip reads as a dropped keystroke.
+    setOverlay({ ...overlay, name })
+    try {
+      setOverlay(await overlaysApi.update(id, { name }))
+    } catch {
+      setOverlay(previous)
+      toastManager.add({ title: t('overlayEditor.toasts.renameFailed'), type: 'error' })
     }
   }
 
@@ -3388,7 +3421,48 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
                 <ChevronLeft className="size-4" />
                 {t('overlayEditor.page.back')}
               </Button>
-              <h1 className="text-xl font-bold text-text">{overlay.name}</h1>
+              {draftName === null ? (
+                <div className="flex items-center gap-1">
+                  <h1 className="text-xl font-bold text-text">{overlay.name}</h1>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="px-1"
+                    aria-label={t('overlayEditor.page.rename')}
+                    onClick={() => setDraftName(overlay.name)}
+                  >
+                    <Pencil className="size-4" />
+                  </Button>
+                </div>
+              ) : (
+                /*
+                 * maxLength stops the common overrun early; it is not the
+                 * authority. overlay-manager measures the same 100 against
+                 * len() in BYTES, so a name of accented or CJK characters can
+                 * clear this field and still come back 400 — which lands in
+                 * the catch below as the rename-failed toast.
+                 */
+                <Input
+                  // Focus on mount. autoFocus would read better, but the
+                  // jsx-a11y strict gate rejects it; a ref callback is
+                  // equivalent here because the input only ever mounts in
+                  // response to the streamer clicking the pencil.
+                  ref={(node) => node?.focus()}
+                  data-testid="overlay-rename-input"
+                  aria-label={t('overlayEditor.page.renameLabel')}
+                  className="h-9 text-xl font-bold"
+                  value={draftName}
+                  maxLength={100}
+                  onChange={(e) => setDraftName(e.target.value)}
+                  onBlur={() => void commitRename()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void commitRename()
+                    // Discards: clearing the draft before the blur it triggers
+                    // is what keeps commitRename from saving it.
+                    if (e.key === 'Escape') setDraftName(null)
+                  }}
+                />
+              )}
               {overlay.description && (
                 <p className="mt-0.5 text-sm text-text-sub">{overlay.description}</p>
               )}
@@ -4023,6 +4097,25 @@ export default function OverlayEditorPage({ params }: { params: Promise<{ id: st
                         </label>
                         <p className="mt-1 ml-5 text-xs text-text-sub">
                           {t('overlayEditor.messages.invertOrderHint')}
+                        </p>
+                      </div>
+
+                      {/* Show Twitch AutoMod holds inline in the owner's chat
+                          surfaces. Owner-only by transport; the hint says who
+                          can ever see them, so the toggle is not mistaken for
+                          a viewer-facing setting. */}
+                      <div data-setting-anchor="showAutoModHolds">
+                        <label className="flex items-center gap-2 text-xs text-text-sub">
+                          <input
+                            type="checkbox"
+                            checked={showAutoModHolds}
+                            onChange={(e) => setShowAutoModHolds(e.target.checked)}
+                            className="accent-twitch"
+                          />
+                          {t('overlayEditor.messages.showAutoModHolds')}
+                        </label>
+                        <p className="mt-1 ml-5 text-xs text-text-sub">
+                          {t('overlayEditor.messages.showAutoModHoldsHint')}
                         </p>
                       </div>
 

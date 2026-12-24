@@ -229,3 +229,115 @@ func TestYouTubeLiveChatResolver_NotCachedOrOffline(t *testing.T) {
 	_, err = r.Resolve(context.Background(), "UCoff")
 	assert.ErrorIs(t, err, ErrYouTubeNotLive)
 }
+
+func TestYouTubeUpdateBroadcastTitle(t *testing.T) {
+	var got capturedRequest
+	c, done := newTestYouTubeClient(t, http.StatusOK, &got)
+	defer done()
+
+	err := c.UpdateBroadcastTitle(context.Background(), "tok", "vid-1", "New title")
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodPut, got.method)
+	assert.Equal(t, "/videos", got.path)
+	assert.Equal(t, "snippet", got.query["part"])
+	assert.Equal(t, "Bearer tok", got.auth)
+	assert.Equal(t, "vid-1", got.body["id"])
+	snippet := got.body["snippet"].(map[string]any)
+	assert.Equal(t, "New title", snippet["title"])
+}
+
+func TestYouTubeUpdateBroadcastDescription(t *testing.T) {
+	var got capturedRequest
+	c, done := newTestYouTubeClient(t, http.StatusOK, &got)
+	defer done()
+
+	err := c.UpdateBroadcastDescription(context.Background(), "tok", "vid-1", "About this stream")
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodPut, got.method)
+	assert.Equal(t, "snippet", got.query["part"])
+	snippet := got.body["snippet"].(map[string]any)
+	assert.Equal(t, "About this stream", snippet["description"])
+}
+
+func TestYouTubeGetBroadcast(t *testing.T) {
+	var got capturedRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.method = r.Method
+		got.query = map[string]string{"part": r.URL.Query().Get("part"), "id": r.URL.Query().Get("id")}
+		got.auth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"items":[{"snippet":{"title":"Hello","description":"d"}}]}`))
+	}))
+	defer srv.Close()
+	c := &YouTubeClient{httpClient: srv.Client(), baseURL: srv.URL}
+
+	payload, err := c.GetBroadcast(context.Background(), "tok", "vid-1")
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodGet, got.method)
+	assert.Equal(t, "snippet", got.query["part"])
+	assert.Equal(t, "vid-1", got.query["id"])
+	assert.Equal(t, "Bearer tok", got.auth)
+	assert.Contains(t, string(payload), "Hello", "the read returns the stored snippet")
+}
+
+func TestYouTubeBroadcastUpdate_StatusMapping(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		want   error
+	}{
+		{http.StatusUnauthorized, ErrYouTubeUnauthorized},
+		{http.StatusForbidden, ErrYouTubeForbidden},
+	} {
+		var got capturedRequest
+		c, done := newTestYouTubeClient(t, tc.status, &got)
+		err := c.UpdateBroadcastTitle(context.Background(), "tok", "vid", "t")
+		assert.ErrorIs(t, err, tc.want, "status %d", tc.status)
+		done()
+	}
+}
+
+func TestYouTubeBroadcastUpdate_Quota403IsClassified(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":{"errors":[{"reason":"quotaExceeded"}]}}`))
+	}))
+	defer srv.Close()
+	c := &YouTubeClient{httpClient: srv.Client(), baseURL: srv.URL}
+
+	err := c.UpdateBroadcastTitle(context.Background(), "tok", "vid", "t")
+	assert.ErrorIs(t, err, ErrYouTubeQuotaExceeded)
+}
+
+func TestYouTubeLiveChatResolver_ResolveBroadcastID(t *testing.T) {
+	r, mr := newMiniredisResolver(t)
+	require.NoError(t, mr.Set("youtube:stream:state:UCabc", `{"live_chat_id":"lc-99","is_live":true,"stream_id":"vid-7"}`))
+
+	got, err := r.ResolveBroadcastID(context.Background(), "UCabc")
+	require.NoError(t, err)
+	assert.Equal(t, "vid-7", got)
+}
+
+func TestYouTubeLiveChatResolver_ResolveBroadcastID_NotLive(t *testing.T) {
+	r, mr := newMiniredisResolver(t)
+
+	// No cached state.
+	_, err := r.ResolveBroadcastID(context.Background(), "UCmissing")
+	assert.ErrorIs(t, err, ErrYouTubeNotLive)
+
+	// Cached but offline.
+	require.NoError(t, mr.Set("youtube:stream:state:UCoff", `{"live_chat_id":"lc","is_live":false,"stream_id":"vid"}`))
+	_, err = r.ResolveBroadcastID(context.Background(), "UCoff")
+	assert.ErrorIs(t, err, ErrYouTubeNotLive)
+}
+
+// The innertube parser marks stream_id optional, so a live channel with no broadcast id in
+// its state is a real runtime state and must fail clearly rather than produce an empty-id
+// videos.update.
+func TestYouTubeLiveChatResolver_ResolveBroadcastID_MissingStreamID(t *testing.T) {
+	r, mr := newMiniredisResolver(t)
+	require.NoError(t, mr.Set("youtube:stream:state:UClive", `{"live_chat_id":"lc","is_live":true}`))
+
+	_, err := r.ResolveBroadcastID(context.Background(), "UClive")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrYouTubeNotLive,
+		"a live stream with no broadcast id cannot be addressed: not-live is the mapped failure")
+}

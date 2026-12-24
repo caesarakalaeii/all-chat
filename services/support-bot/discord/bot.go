@@ -81,6 +81,7 @@ type Bot struct {
 	agentCfg agent.Config
 	log      *zap.Logger
 
+	sticky     *stickyReposter
 	botThreads sync.Map // channelID -> struct{}: threads the bot manages
 	queues     *serialQueues
 	busyQ      *busyQueue
@@ -108,6 +109,13 @@ func New(d Deps) (*Bot, error) {
 		log:      d.Log,
 		queues:   newSerialQueues(),
 	}
+	b.sticky = newStickyReposter(stickyDeps{
+		API:        session,
+		ChannelIDs: d.Config.StickyChannelIDs,
+		Text:       d.Config.StickyMessage,
+		BotID:      b.botID,
+		Log:        d.Log,
+	})
 	b.busyQ = newBusyQueue(b)
 	session.AddHandler(b.onReady)
 	session.AddHandler(b.onMessageCreate)
@@ -128,10 +136,13 @@ func (b *Bot) Start() error {
 	return nil
 }
 
-// Close stops the busy worker and disconnects.
+// Close stops the busy worker, cancels pending sticky reposts, and disconnects.
 func (b *Bot) Close() error {
 	if b.busyCancel != nil {
 		b.busyCancel()
+	}
+	if b.sticky != nil {
+		b.sticky.stop()
 	}
 	return b.session.Close()
 }
@@ -168,6 +179,17 @@ func (b *Bot) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreate) 
 			b.autoBan(s, m)
 			return
 		}
+	}
+
+	if !b.inHomeGuild(m.GuildID) {
+		return
+	}
+
+	// Keep the sticky reminder at the bottom of its channels. This runs before the
+	// mention/thread check below because ordinary chatter is exactly what buries the
+	// sticky; onMessage only arms a timer, so the gateway handler is not blocked.
+	if b.sticky != nil {
+		b.sticky.onMessage(m.ChannelID)
 	}
 
 	inThread := b.inBotThread(s, m.ChannelID)
@@ -253,7 +275,7 @@ func (b *Bot) onInteractionCreate(s *discordgo.Session, i *discordgo.Interaction
 		return
 	}
 	data := i.ApplicationCommandData()
-	if data.Name != "support" {
+	if data.Name != "support" || !b.inHomeGuild(i.GuildID) {
 		return
 	}
 	question := ""
@@ -493,6 +515,13 @@ func (b *Bot) autoBan(s *discordgo.Session, m *discordgo.MessageCreate) {
 	}
 	b.log.Info("auto-banned cross-channel spammer",
 		zap.String("user", m.Author.ID), zap.String("guild", m.GuildID))
+}
+
+// inHomeGuild reports whether the bot answers in this guild. With DISCORD_GUILD_ID set
+// it serves that guild only: a bot invited to someone else's server (or reached by DM)
+// would otherwise run its cluster and GitHub tools where no maintainer can see it.
+func (b *Bot) inHomeGuild(guildID string) bool {
+	return b.cfg.DiscordGuildID == "" || guildID == b.cfg.DiscordGuildID
 }
 
 func (b *Bot) isPrivileged(uid string) bool {

@@ -81,6 +81,7 @@ import { warmTargetTab } from './sign/warm-target-tab.js';
 // Import coordination modules (leadership-based)
 import { SourceManagerClient } from './coordination/client.js';
 import { LeadershipCoordinator } from './coordination/leadership.js';
+import { FleetRegistry, planHandoff, type FleetPeer } from './coordination/egress-handoff.js';
 
 // Import demand subscriber (Phase 5)
 import { DemandSubscriber, DemandSource } from './demand/subscriber.js';
@@ -152,6 +153,11 @@ const DEMAND_SAFETY_INTERVAL_MS = parseInt(process.env.DEMAND_SAFETY_INTERVAL_MS
 // reaches its claim loop, and the releasing pod re-took the lease ~26s later
 // whenever the other pod had not claimed it yet.
 const REBALANCE_HOLD_MS = 2 * DEMAND_SAFETY_INTERVAL_MS;
+
+// While this pod's egress is blocked and it has handed its offline rooms
+// away, nothing exercises the live-status routes any more; one check this
+// often notices that TikTok answers again.
+const EGRESS_PROBE_INTERVAL_MS = 5 * 60_000;
 
 // Coordinator configuration (Phase 6)
 const COORDINATOR_URL = process.env.COORDINATOR_URL || 'http://source-manager:8088';
@@ -486,7 +492,7 @@ interface ActiveStream {
   is_connected: boolean;
 }
 
-class TikTokListenerService {
+export class TikTokListenerService {
   private redis: RedisClientType;
   private db: Pool;
   private activeStreams: Map<string, ActiveStream> = new Map();
@@ -516,6 +522,11 @@ class TikTokListenerService {
   // Connection state tracking to prevent concurrent connections
   private connectingStreams: Set<string> = new Set();
 
+  // Handles already reported invalid. The demand snapshot re-offers a stored display
+  // name every update (~10s), so an unconditional warn repeated forever (705 lines from
+  // one pod in 6h on 2026-12-15); one warn per handle per process is enough.
+  private reportedInvalidUsernames: Set<string> = new Set();
+
   // Latest demanded usernames from the most recent DemandUpdate (the authoritative
   // snapshot). connectToStream() re-checks this after its async live-status pre-check
   // so a stream that loses demand mid-connection bails out instead of becoming an
@@ -535,6 +546,12 @@ class TikTokListenerService {
   private sourceManagerClient?: SourceManagerClient;
   private leadershipCoordinator?: LeadershipCoordinator;
 
+  // Egress hand-off (coordination/egress-handoff.ts): this pod's view of the
+  // fleet, and whether the last plan lets it claim rooms nobody holds.
+  private fleetRegistry?: FleetRegistry;
+  private handoffClaimNew = true;
+  private lastEgressProbeAt = 0;
+
   // Signer identity (user agent + fingerprint the signer's signatures are bound
   // to), fetched once from the signer service when self signing is configured.
   // Connections pin their device presets to it so the /im/fetch/ identity, the
@@ -546,7 +563,7 @@ class TikTokListenerService {
   // same lane. Undefined when self signing is not configured.
   private selfSigner?: SelfSigner;
 
-  // The pure-node session signer (PR 2): set only in pure-node mode, where
+  // The pure-node session signer: set only in pure-node mode, where
   // the pre-sign reads the leased session's proxyHost instead of driving a
   // page capture. Exactly one of selfSigner/pureNodeSigner is ever set.
   private pureNodeSigner?: PureNodeSigner;
@@ -652,7 +669,7 @@ class TikTokListenerService {
     // Apply the Euler Stream retirement configuration to the connector's global route registry
     // (issue #698). Must happen before any TikTokLiveConnection is constructed, because the
     // connector reads these module-level singletons at connect time and caches its Euler client.
-    // Mode-gated signer construction (PR 2 plan ruling 6): euler/shadow
+    // Mode-gated signer construction: euler/shadow
     // keep SelfSigner whenever a signer URL is configured (k8s default
     // relies on it for lane pinning and relay promotion); pure-node gets
     // the PureNodeSigner and no SelfSigner.
@@ -660,7 +677,9 @@ class TikTokListenerService {
       signerBaseUrl: SIGN_CONFIG.signerBaseUrl,
       authToken: TIKTOK_SIGNER_AUTH_TOKEN || undefined,
       selfTimeoutMs: TIKTOK_SIGNER_TIMEOUT_MS,
-      maxWsConnectsPerHour: SIGN_CONFIG.maxWsConnectsPerHour
+      maxWsConnectsPerHour: SIGN_CONFIG.maxWsConnectsPerHour,
+      wsConnectBurst: SIGN_CONFIG.wsConnectBurst,
+      leaseConsumer: SIGN_CONFIG.leaseConsumer
     });
     this.selfSigner = signClients.selfSigner;
     this.pureNodeSigner = signClients.pureNodeSigner;
@@ -748,6 +767,10 @@ class TikTokListenerService {
 
         this.sourceManagerClient = new SourceManagerClient(COORDINATOR_URL, SERVICE_JWT_SECRET, logger);
         this.leadershipCoordinator = new LeadershipCoordinator('tiktok', this.sourceManagerClient, logger);
+        // Keyed by pod name, not the per-process caller ID: a restarted
+        // container overwrites its own entry instead of leaving a ghost peer
+        // for a TTL.
+        this.fleetRegistry = new FleetRegistry(this.redis, POD_NAME);
 
         // Register as active peer for rebalancing
         const peerCount = await this.sourceManagerClient.registerPeer(
@@ -932,6 +955,9 @@ class TikTokListenerService {
         }));
       } else if (req.url === '/metrics' && req.method === 'GET') {
         // Prometheus metrics endpoint
+        if (this.pureNodeSigner) {
+          this.metrics.setConnectBudgetStatus(this.pureNodeSigner.connectBudgetStatus());
+        }
         this.metrics.getMetrics().then((metrics) => {
           res.writeHead(200, { 'Content-Type': this.metrics.getContentType() });
           res.end(metrics);
@@ -1151,6 +1177,12 @@ class TikTokListenerService {
       }
       // Skip if already active, connecting, or waiting in the poller for live status
       if (!this.activeStreams.has(username) && !this.connectingStreams.has(username) && !this.livePoller.isTargetActive(username)) {
+        // Egress blocked and a healthy peer has room: leave unowned rooms to
+        // it rather than take back what this pod just handed off.
+        if (!this.handoffClaimNew && !this.leadershipCoordinator?.hasLeadership(username)) {
+          logger.debug('Skipping stream (egress blocked, a peer has room)', { username });
+          continue;
+        }
         // Try to claim leadership — if another pod holds it, skip
         if (this.leadershipCoordinator) {
           const acquired = await this.leadershipCoordinator.ensureLeadership(
@@ -1211,10 +1243,15 @@ class TikTokListenerService {
             .getStats()
             .usernames.map((u) => [u.username, u.last_message_seconds_ago] as const)
         );
+        const egressBlocked = this.statusChecker.isEgressBlocked();
+        this.metrics.setEgressBlocked(egressBlocked);
+        const peers = await this.exchangeFleetState(egressBlocked);
         const released = await this.leadershipCoordinator.rebalance(
           demanded.size,
           TIKTOK_MAX_STREAMS_PER_POD,
-          (username) => freshness.get(username)
+          (username) => freshness.get(username),
+          // A blocked pod counts everyone; the others leave the blocked out.
+          egressBlocked ? 0 : peers.filter((peer) => peer.blocked).length
         );
         // Set every hold synchronously before any teardown awaits: a Pub/Sub
         // snapshot can arrive mid-teardown, and a lease released by rebalance()
@@ -1233,12 +1270,76 @@ class TikTokListenerService {
           // under a fresh lease.
           await this.disconnectFromStream(username);
         }
+        if (egressBlocked) {
+          await this.handOffOfflineRooms(peers, demanded);
+        } else {
+          this.handoffClaimNew = true;
+        }
       }
 
       await this.handleDemandUpdate(demanded);
     } catch (err) {
       logger.error('Demand fallback poll error', { error: String(err) });
     }
+  }
+
+  /** Publish this pod's lease state and read its peers'; none when Redis fails. */
+  private async exchangeFleetState(egressBlocked: boolean): Promise<FleetPeer[]> {
+    if (!this.fleetRegistry || !this.leadershipCoordinator) return [];
+    try {
+      return await this.fleetRegistry.exchange({
+        leases: this.leadershipCoordinator.getLeaseCount(),
+        cap: TIKTOK_MAX_STREAMS_PER_POD,
+        blocked: egressBlocked,
+      });
+    } catch (err) {
+      // No fleet view means no hand-off: planHandoff with no peers keeps
+      // every room, which is the behaviour before the hand-off existed.
+      logger.warn('Fleet state exchange failed', { error: String(err) });
+      return [];
+    }
+  }
+
+  /**
+   * This pod's egress is blocked: release offline rooms into the free
+   * capacity of healthy peers (planHandoff), hold them so this pod does not
+   * re-claim them, and probe the live-status routes now and then so the pod
+   * notices when TikTok answers again. Connected rooms stay.
+   */
+  private async handOffOfflineRooms(peers: FleetPeer[], demanded: Map<string, DemandSource>): Promise<void> {
+    if (!this.leadershipCoordinator) return;
+    const releasable = this.leadershipCoordinator
+      .getLeasedStreams()
+      .filter((username) => !this.activeStreams.has(username) && !this.connectingStreams.has(username))
+      .sort();
+    const plan = planHandoff(true, peers, releasable);
+    this.handoffClaimNew = plan.claimNew;
+
+    if (plan.release.length > 0) {
+      logger.warn('Egress blocked by TikTok; handing offline rooms to peers', {
+        released: plan.release.length,
+        offline_leases: releasable.length,
+        healthy_peers: peers.filter((peer) => !peer.blocked).length,
+      });
+      this.metrics.recordEgressHandoff(plan.release.length);
+      // Holds first, before any await: a demand snapshot arriving mid-release
+      // must not find a released room unheld (same reasoning as rebalance).
+      for (const username of plan.release) {
+        this.rebalanceHolds.set(username, Date.now() + REBALANCE_HOLD_MS);
+      }
+      for (const username of plan.release) {
+        await this.leadershipCoordinator.release(username);
+        await this.disconnectFromStream(username);
+      }
+    }
+
+    if (Date.now() - this.lastEgressProbeAt < EGRESS_PROBE_INTERVAL_MS) return;
+    this.lastEgressProbeAt = Date.now();
+    const probe = [...demanded.keys()].find((username) => validateTikTokUsername(username).valid);
+    if (!probe) return;
+    // The result only matters to the status checker's egress tracker.
+    this.statusChecker.clearCache(probe);
+    await this.statusChecker.checkLiveStatus(probe).catch(() => undefined);
   }
 
   /**
@@ -1252,15 +1353,18 @@ class TikTokListenerService {
    * Per CONTEXT.md: "Minimal state - just channel assignment list - New pod creates fresh connections"
    * Per CONTEXT.md: "TikTok connection state migration for unofficial library - Cannot transfer connection handles, must disconnect/reconnect"
    */
-  private async connectToStream(username: string, overlayId: string): Promise<void> {
+  async connectToStream(username: string, overlayId: string): Promise<void> {
     // Reject malformed usernames before any connection attempt (audit L24).
     const usernameCheck = validateTikTokUsername(username);
     if (!usernameCheck.valid) {
-      logger.warn('Rejecting connection to invalid TikTok username', {
-        username,
-        overlay_id: overlayId,
-        reason: usernameCheck.reason,
-      });
+      if (!this.reportedInvalidUsernames.has(username)) {
+        this.reportedInvalidUsernames.add(username);
+        logger.warn('Rejecting connection to invalid TikTok username', {
+          username,
+          overlay_id: overlayId,
+          reason: usernameCheck.reason,
+        });
+      }
       return;
     }
 
@@ -1668,6 +1772,9 @@ class TikTokListenerService {
               username,
               attempts: attempt
             });
+            // TikTok is refusing handshakes on the leased session: slow
+            // every room's connects down, not only this room's.
+            this.pureNodeSigner?.noteHandshakeRefused();
             // Premium fallback (phase 3): the primary tier failed its
             // retry budget; a premium room's delivery can switch to the
             // signer relay instead of parking in error backoff.
@@ -1690,7 +1797,7 @@ class TikTokListenerService {
       logger.error('Failed to connect to TikTok stream', { username, error });
 
       // A self-imposed budget refusal is not an error: the sign cannot
-      // succeed until the signer's rolling hour slides, so the room is
+      // succeed until the signer's bucket has a token for it, so the room is
       // parked for exactly that long. The escalating error curve would
       // re-sign every few seconds, get refused again, and spin the failure
       // counter that fired the budget-exhausted alert flap.
@@ -1828,8 +1935,8 @@ class TikTokListenerService {
    * viewer-tab relay. Promotion is premium-only (a tab is ~150MB in the
    * signer pod), gated by TIKTOK_PREMIUM_FALLBACK, and requires a signer
    * URL: self/euler/shadow modes get their target-room tab from the
-   * connect-time pre-sign, and pure-node mode warms it here (PR 3,
-   * sign/warm-target-tab.ts) — one capture per promotion attempt.
+   * connect-time pre-sign, and pure-node mode warms it here
+   * (sign/warm-target-tab.ts) — one capture per promotion attempt.
    *
    * The connection handed in stays DISCONNECTED: its listeners were wired
    * in connectToStream before the primary attempt failed, and the fallback
@@ -2901,9 +3008,9 @@ class TikTokListenerService {
 }
 
 // Main
-const service = new TikTokListenerService();
+export const service = new TikTokListenerService();
 
-service.start().catch((error) => {
+void service.start().catch((error) => {
   logger.error('Failed to start service', { error });
   process.exit(1);
 });

@@ -264,6 +264,19 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     sharedBadge: 'geteilt',
   },
 
+  // Freigeben/Ablehnen einer ausstehenden Twitch-AutoMod-Meldung (Monitor-Chat,
+  // Aktivität und das OBS-Overlay des Owners).
+  automod: {
+    approve: 'Zurückgehaltene Nachricht freigeben',
+    deny: 'Zurückgehaltene Nachricht ablehnen',
+    approved: 'Zurückgehaltene Nachricht freigegeben',
+    denied: 'Zurückgehaltene Nachricht abgelehnt',
+    // Twitch hält die Nachricht nicht mehr zurück: jemand anderes hat sie
+    // entschieden, oder sie ist zwischen Frame und Klick abgelaufen.
+    notPending: 'Bereits entschieden oder abgelaufen',
+    resolveFailed: 'Zurückgehaltene Nachricht konnte nicht entschieden werden',
+  },
+
   observability: {
     eventTiktokSubscriptions: 'TikTok-Subs',
     eventTiktokSuperFans: 'TikTok Super Fans',
@@ -312,6 +325,8 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     eventYoutubeSubscribers: 'YouTube-Abonnenten',
     eventKickSubs: 'Kick-Subs',
     eventKickGifts: 'Kick-Geschenke',
+    eventKickHosts: 'Kick-Hosts',
+    eventKickFollows: 'Kick-Follows',
     eventTiktokLikes: 'TikTok-Likes',
     eventTiktokGifts: 'TikTok-Geschenke',
     eventTiktokFollows: 'TikTok-Follower',
@@ -457,7 +472,7 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
     comingSoonFor: '(kommt bald für {platform})',
 
     modLogOptIn:
-      'Zeige Twitch-Moderationsaktionen und AutoMod-Halte in diesem Aktivitäts-Feed. Twitch verlangt eine AutoMod-\u201eVerwalten\u201c-Berechtigung, um uns gehaltene Nachrichten überhaupt zu schicken \u2014 All-Chat liest sie nur; Freigabe-/Ablehnen-Buttons gibt es noch nicht.',
+      'Zeige Twitch-Moderationsaktionen und AutoMod-Halte in diesem Aktivitäts-Feed. Twitch verlangt eine AutoMod-\u201eVerwalten\u201c-Berechtigung, um uns gehaltene Nachrichten überhaupt zu schicken \u2014 mit ihr kannst du jeden Halte per Klick freigeben oder ablehnen, solange er aussteht.',
     enableModLog: 'Moderations- & AutoMod-Events anzeigen',
 
     // Die Einwilligung gewährt nur channel:read:ads (ein Lesezugriff), deshalb benennt
@@ -515,6 +530,26 @@ export const viewerOverlay: LocaleNamespace<'viewerOverlay'> = {
       'Die Rollen-Hierarchie von Discord blockiert das \u2014 deine höchste Rolle muss über ihrer liegen',
     botMissingPermission:
       'Dem All-Chat-Bot wurde diese Discord-Berechtigung nicht gegeben \u2014 bitte den Streamer, ihn neu einzuladen',
+    streamInfoTitle: 'Stream-Infos',
+    streamInfoTitleLabel: 'Stream-Titel',
+    streamInfoTitlePlaceholder: 'Worum es in deinem Stream gerade geht',
+    streamInfoCategoryLabel: 'Kategorie',
+    streamInfoCategoryPlaceholder: 'Kategorien suchen',
+    streamInfoApplyCategory: 'Kategorie übernehmen',
+    streamInfoDescriptionLabel: 'Beschreibung',
+    streamInfoNotEnabled:
+      'Das Bearbeiten von Stream-Infos ist hier für {platform} noch nicht aktiviert.',
+    streamInfoEnableAction: 'Stream-Info-Bearbeitung aktivieren',
+    streamInfoSaved: 'Stream-Infos gespeichert',
+    streamInfoSaveFailed: 'Stream-Infos konnten nicht gespeichert werden',
+    streamInfoReauthNeeded:
+      '{platform} verlangt eine erneute Autorisierung, um Stream-Infos zu ändern',
+    streamInfoNotLive:
+      'YouTube meldet, dass der Stream nicht live ist, deshalb konnte der Titel nicht geändert werden',
+    streamInfoRateLimited: 'Zu viele Änderungen in Folge, bitte kurz warten',
+    streamInfoPlatformFailed: '{platform} hat die Änderung abgelehnt, bitte erneut versuchen',
+    streamInfoSave: 'Speichern…',
+    streamInfoSaving: 'Speichern…',
   },
 
   dock: {

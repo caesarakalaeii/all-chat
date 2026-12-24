@@ -63,6 +63,9 @@ type twitchAPI interface {
 	TimeoutUser(ctx context.Context, token, broadcasterID, moderatorID, targetUserID string, durationSeconds int, reason string) error
 	BanUser(ctx context.Context, token, broadcasterID, moderatorID, targetUserID, reason string) error
 	UnbanUser(ctx context.Context, token, broadcasterID, moderatorID, targetUserID string) error
+	// ResolveAutoModMessage is owner-only and Twitch-only: the handler refuses a delegated
+	// moderator before dispatch, so the delegated path never reaches it.
+	ResolveAutoModMessage(ctx context.Context, token, moderatorID, msgID, action string) error
 }
 
 // Twitch dispatches moderation commands to the Twitch Helix API. Platforms other
@@ -154,6 +157,13 @@ func (d *Twitch) Dispatch(ctx context.Context, actor models.Actor, action models
 	switch {
 	case err == nil:
 		proof.Outcome = models.DispatchPerformed
+		return proof, nil
+	case errors.Is(err, clients.ErrAutoModNotPending):
+		// Twitch has nothing queued under that id anymore — resolved elsewhere or
+		// expired. Not an authorization or credential problem; the handler answers 409
+		// so the row can be marked done.
+		proof.Outcome = models.DispatchAutoModNotPending
+		proof.PlatformStatus = "not pending"
 		return proof, nil
 	case errors.Is(err, clients.ErrForbidden):
 		// Helix accepted the token and refused the action. For a delegated moderator that is
@@ -278,6 +288,15 @@ func (d *Twitch) call(ctx context.Context, action models.Action, c *twitchCall, 
 		return d.api.BanUser(ctx, c.accessToken, c.broadcasterID, c.moderatorID, req.TargetUserID, req.Reason)
 	case models.ActionUnban:
 		return d.api.UnbanUser(ctx, c.accessToken, c.broadcasterID, c.moderatorID, req.TargetUserID)
+	case models.ActionAutomod:
+		// The decision maps to Twitch's own ALLOW/DENY verbs (the handler validated
+		// it before dispatch). No broadcasterID in the call: the held message id
+		// pins the channel, user_id is the moderator resolving it.
+		twitchAction := "ALLOW"
+		if req.AutoModDecision == models.AutoModDecisionDeny {
+			twitchAction = "DENY"
+		}
+		return d.api.ResolveAutoModMessage(ctx, c.accessToken, c.moderatorID, req.HeldMessageID, twitchAction)
 	default:
 		return fmt.Errorf("dispatch: unsupported twitch action %q", action)
 	}

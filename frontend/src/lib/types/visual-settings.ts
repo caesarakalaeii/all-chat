@@ -21,9 +21,11 @@
  *
  * Each value maps to a `.msg-anim-<value>` class defined in globals.css
  * (document scope, so bundled themes and custom CSS can override it).
- * `undefined` keeps the default tailwindcss-animate fade + slide-up.
+ * `undefined` keeps the default tailwindcss-animate fade + slide-up, so turning
+ * the animation off needs its own value — `'none'`, mapping to `animation: none`.
  */
 export const MESSAGE_ANIMATIONS = [
+  'none',
   'fly-left',
   'fly-right',
   'fly-spring',
@@ -50,6 +52,7 @@ export function isBubbleColorFromUser(value: unknown): value is 'background' | '
  * be statically greppable, see DESIGN_SYSTEM.md). Classes live in globals.css.
  */
 export const MESSAGE_ANIMATION_CLASS: Record<MessageAnimation, string> = {
+  none: 'msg-anim-none',
   'fly-left': 'msg-anim-fly-left',
   'fly-right': 'msg-anim-fly-right',
   'fly-spring': 'msg-anim-fly-spring',
@@ -179,6 +182,7 @@ export interface VisualSettings {
   avatarSize?: string // --chat-avatar-size
   badgeSize?: string // --chat-badge-size
   emoteScale?: string // --chat-emote-scale
+  overlayScale?: string // --chat-overlay-scale (unitless zoom over the whole feed)
 
   // Platform accent colors. No stylesheet consumes these variables and no theme
   // reads them, so they are delivered as forced `color`/`fill` rules on that

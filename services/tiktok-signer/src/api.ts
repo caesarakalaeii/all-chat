@@ -42,23 +42,33 @@ import { CaptureBreaker } from './signing/capture-breaker.js';
 import { type ViewerPool, type SessionLease } from './signing/viewer.js';
 import { VIEWER_IDENTITY, VIEWER_UA, browserVersionFromUserAgent } from './signing/identity.js';
 import { RelayHub, type RelayLogger, type RelayMessage } from './signing/relay.js';
+import { SessionAssignments } from './signing/session-assignments.js';
+
+/** How long a warm room's liveness answer is reused by the lease path. */
+const LIVENESS_CACHE_MS = 60_000;
+
+/** TikTok's api-live statusCode for a handle that no longer exists. */
+const USER_NOT_FOUND = 19881007;
 
 /**
  * Is the streamer live right now, per TikTok's own user route (user.status
  * === 2, the mapping the listener's is-live composites use)? A plain GET
  * with the viewer UA + Referer — no capture, no browser, one cheap request.
  *
- * The lease endpoint's cold-capture path consults this BEFORE spending a
- * capture on a warm room: an offline warm room can never produce an
- * im/fetch, and paying its ~90s capture timeout per cold lease fetch was
- * the 2026-09-20 WarmCaptureFailing alert's cost (breaker churn on a room
- * that was simply not streaming). On a fetch error the answer is TRUE —
- * a liveness-route outage must not make warm rooms uncapturable.
+ * Three answers: true (live), false (a definitive offline answer: a
+ * parsable status other than 2, or TikTok's user_not_found for a renamed or
+ * deleted account), undefined (unknown: non-200 such as a 403 on our egress,
+ * timeout, unparsable body). Callers decide what unknown means: the lease
+ * path and the tab recycler still capture on it, so a liveness-route outage
+ * cannot make warm rooms uncapturable, while the curator's coverage counts
+ * only proven-live rooms. Before 2026-12-15 every unknown read as live: a
+ * deleted warm room counted as live coverage forever and, with one more
+ * uncapturable room, kept the curator from looking for new rooms.
  */
-/** How long a warm room's liveness answer is reused by the lease path. */
-const LIVENESS_CACHE_MS = 60_000;
-
-export async function warmRoomIsLive(username: string, fetchImpl: typeof undiciRequest = undiciRequest): Promise<boolean> {
+export async function warmRoomIsLive(
+  username: string,
+  fetchImpl: typeof undiciRequest = undiciRequest
+): Promise<boolean | undefined> {
   try {
     const response = await fetchImpl(
       `https://www.tiktok.com/api-live/user/room/?uniqueId=${encodeURIComponent(username)}&sourceType=54&aid=1988`,
@@ -71,15 +81,15 @@ export async function warmRoomIsLive(username: string, fetchImpl: typeof undiciR
         headersTimeout: 5_000
       }
     );
-    if (response.statusCode !== 200) return true;
+    if (response.statusCode !== 200) return undefined;
     const text = await response.body.text();
-    const user = (JSON.parse(text) as { data?: { user?: { status?: number } } }).data?.user;
-    // Unknown shape = do not skip the capture; only a clear offline answer
-    // (status !== 2) with a parsable body saves the capture budget.
-    if (typeof user?.status !== 'number') return true;
-    return user.status === 2;
+    const body = JSON.parse(text) as { statusCode?: number; data?: { user?: { status?: number } } };
+    if (body.statusCode === USER_NOT_FOUND) return false;
+    const status = body.data?.user?.status;
+    if (typeof status !== 'number') return undefined;
+    return status === 2;
   } catch {
-    return true;
+    return undefined;
   }
 }
 
@@ -463,7 +473,7 @@ export interface ServerOptions {
    * (warmRoomIsLive). Injectable for tests; defaults to TikTok's own
    * api-live user route with the viewer UA.
    */
-  warmRoomIsLive?: (username: string) => Promise<boolean>;
+  warmRoomIsLive?: (username: string) => Promise<boolean | undefined>;
   /**
    * Called once per lease resolution that found nothing to serve. index.ts
    * nudges the warm-room curator with it, so an all-offline warm list is
@@ -506,17 +516,27 @@ export function createServer(options: ServerOptions): http.Server {
   // probed every tab-less warm room, and a burst of retrying listeners
   // turned that into hundreds of api-live calls a minute.
   const probe = options.warmRoomIsLive ?? warmRoomIsLive;
-  const liveness = new Map<string, { live: boolean; at: number }>();
-  const isLive = async (room: string): Promise<boolean> => {
+  const liveness = new Map<string, { live: boolean | undefined; at: number }>();
+  const isLive = async (room: string): Promise<boolean | undefined> => {
     const hit = liveness.get(room);
     if (hit && Date.now() - hit.at < LIVENESS_CACHE_MS) return hit.live;
     const live = await probe(room);
     liveness.set(room, { live, at: Date.now() });
     return live;
   };
+  // Which warm session each consumer leases. Consumers are spread across
+  // the warm rooms so the fleet stops funnelling every WS connect through
+  // one session's TikTok flag budget (see session-assignments.ts).
+  const assignments = new SessionAssignments();
   // Concurrent lease requests share one resolution: two requests racing
   // the same cold capture doubled the failures that rotate a lane profile.
-  let leaseInFlight: Promise<LeaseResolution> | undefined;
+  // Keyed by the room order the resolution walks, so two consumers
+  // preferring different sessions are not collapsed onto one answer while
+  // two preferring the same order still share a single capture. This is
+  // weaker than the single promise it replaces: two consumers with
+  // DIFFERENT orders can still cold-capture the same room, because
+  // captureCandidates checks hasTab before it awaits, so both pass.
+  const leaseInFlight = new Map<string, Promise<LeaseResolution>>();
 
   const server = http.createServer((req, res) => {
     void handle(req, res).catch((error: unknown) => {
@@ -604,8 +624,14 @@ export function createServer(options: ServerOptions): http.Server {
     // listener's pure-Node client re-enters per target room (cross-room
     // entry, measured 2026-09-18). No capture cadence — harvest only on
     // request (budget discipline, constraint 1).
-    if (req.method === 'GET' && url === '/v1/session') {
-      const rooms = [...warmRooms];
+    const sessionUrl = req.method === 'GET' ? url.match(/^\/v1\/session(?:\?(.*))?$/) : null;
+    if (sessionUrl) {
+      // A consumer key (the listener's pod name) pins this caller to one
+      // warm session; absent, the caller keeps the old first-servable
+      // behaviour so a rolling update leases throughout.
+      const consumer = new URLSearchParams(sessionUrl[1] ?? '').get('consumer') ?? '';
+      const warm = [...warmRooms];
+      const rooms = consumer ? assignments.preferenceFor(consumer, warm) : warm;
       if (!rooms.length) {
         leaseOutcome('disabled');
         res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -618,17 +644,21 @@ export function createServer(options: ServerOptions): http.Server {
         res.end(JSON.stringify({ error: 'viewer mode not enabled' }));
         return;
       }
-      if (!leaseInFlight) {
-        leaseInFlight = resolveSessionLease(viewer, rooms, captureBreaker, relay, isLive).finally(() => {
-          leaseInFlight = undefined;
+      const key = rooms.join(',');
+      let inFlight = leaseInFlight.get(key);
+      if (!inFlight) {
+        inFlight = resolveSessionLease(viewer, rooms, captureBreaker, relay, isLive).finally(() => {
+          leaseInFlight.delete(key);
         });
-        void leaseInFlight.then((result) => {
+        leaseInFlight.set(key, inFlight);
+        void inFlight.then((result) => {
           if (!result.lease) options.onNoSession?.();
         });
       }
-      const result = await leaseInFlight;
+      const result = await inFlight;
       leaseOutcome(result.outcome);
       if (result.lease) {
+        if (consumer) assignments.record(consumer, result.lease.room);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(result.lease));
         return;
@@ -801,24 +831,22 @@ interface LeaseResolution {
 
 /**
  * GET /v1/session: serve the shared WS session (warm lease, or capture a
- * tab-less room). Deterministic four-phase flow — the phases and their
- * recovery semantics are the plan's contract; see the PR 1 plan in
- * docs/phase-reports/ for the state-machine rationale.
+ * tab-less room). Deterministic four-phase flow; the phases and their
+ * recovery semantics are documented on the /v1/session row in README.md.
  *
  * The per-room capture breaker (the same instance /v1/sign consults) paces
- * a dead or live_new configured room's retries. It does NOT prevent the
- * pool's own PROFILE_ROTATE_FAILURES profile rotation — that accrual is
- * unconditional on thrown captures, and its threshold equals the breaker's.
- * One rotation per breaker cooldown cycle is the priced cost of a
- * misconfigured warm room; the actual control is SIGNER_WARM_ROOMS listing
- * classic, verified-live rooms only (README).
+ * a dead or live_new configured room's retries. Failed captures still accrue
+ * toward the pool's PROFILE_ROTATE_FAILURES profile rotation, across rooms,
+ * but the pool defers that rotation while the lane holds a servable warm
+ * tab, so failing captures of offline rooms cannot destroy the sessions
+ * this endpoint serves.
  */
 async function resolveSessionLease(
   viewer: ViewerPool,
   warmRooms: string[],
   breaker: CaptureBreaker,
   relay: RelayHub | undefined,
-  isLive: (username: string) => Promise<boolean>
+  isLive: (username: string) => Promise<boolean | undefined>
 ): Promise<LeaseResolution> {
   interface RoomOutcome {
     room: string;
@@ -827,10 +855,20 @@ async function resolveSessionLease(
   // The per-room outcome (undefined lease = dead page, empty wsUrl =
   // unservable) feeds the recovery pass below.
   const outcomes: RoomOutcome[] = [];
+  let shared: SessionLease | undefined;
   for (const room of warmRooms) {
     const lease = await viewer.sessionLease(room);
     outcomes.push({ room, lease });
-    if (lease && lease.wsUrl !== '') return { lease, outcome: 'success' };
+    if (lease && lease.wsUrl !== '') {
+      if (room === warmRooms[0]) return { lease, outcome: 'success' };
+      // A session another consumer holds. Returning it here is what
+      // funnelled the whole fleet through one session's ~15/hour TikTok
+      // connect budget while the other warm rooms stayed unused: keep it
+      // as the fallback and let the capture phase try to grow this
+      // consumer its own session first.
+      shared = lease;
+      break;
+    }
   }
 
   // A thrown capture or a resolved-but-empty one moves to the next
@@ -843,7 +881,13 @@ async function resolveSessionLease(
   const captureCandidates = async (rooms: string[]): Promise<SessionLease | undefined> => {
     for (const room of rooms) {
       if (viewer.hasTab(room) || breaker.isRefused(room)) continue;
-      if (!(await isLive(room).catch(() => true))) continue;
+      // Offline never captures. Unknown captures only when nothing serves:
+      // with a shared session in hand, growing this consumer its own one is
+      // an optimisation, and on an egress whose probe TikTok 403s, unknown is
+      // mostly an offline seed room that burns a 90s capture timeout and
+      // fires WarmCaptureFailing while delivery is healthy (2026-12-15).
+      const live = await isLive(room).catch(() => undefined);
+      if (live === false || (live === undefined && shared)) continue;
       try {
         const capture = await viewer.captureRoom(room);
         if (capture.wsUrl === '') {
@@ -865,6 +909,11 @@ async function resolveSessionLease(
 
   const captured = await captureCandidates(warmRooms);
   if (captured) return { lease: captured, outcome: 'captured' };
+
+  // Nothing could be grown, so share after all: more pods than warm
+  // sessions are rationed, not refused. Returning here also keeps the
+  // recovery pass below from closing that tab — it serves its own consumer.
+  if (shared) return { lease: shared, outcome: 'success' };
 
   // Close the tabs whose warm lease could not serve (dead page or empty
   // wsUrl) — unless a relay subscriber is attached — then cold-capture

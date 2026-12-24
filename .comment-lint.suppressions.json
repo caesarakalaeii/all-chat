@@ -128,9 +128,6 @@
   "services/message-processor/normalizer/youtube_normalizer.go": {
     "restate": 6
   },
-  "services/message-processor/publisher/pubsub_publisher.go": {
-    "restate": 1
-  },
   "services/message-processor/registry/registry_test.go": {
     "restate": 1
   },

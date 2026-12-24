@@ -835,10 +835,10 @@ describe('monitor view notice copy', () => {
 
   it('keeps the Twitch mod-log opt-in with its scope explanation intact', () => {
     // The scope note is not padding: the consent screen asks for
-    // moderator:manage:automod, which on a read-only feature looks like a mistake
-    // and gets declined.
+    // moderator:manage:automod, which is what lets All-Chat show each held
+    // message and resolve it with one click.
     expect(t('viewerOverlay.monitor.modLogOptIn')).toBe(
-      'Show Twitch moderation actions and AutoMod holds in this activity feed. Twitch requires an AutoMod “manage” permission to send us held messages at all — All-Chat only reads them; there are no approve/deny buttons yet.'
+      'Show Twitch moderation actions and AutoMod holds in this activity feed. Twitch requires an AutoMod “manage” permission to send us held messages at all — with it, you can approve or deny each hold while it waits.'
     )
     expect(t('viewerOverlay.monitor.enableModLog')).toBe('Show moderation & AutoMod events')
   })

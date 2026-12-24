@@ -68,6 +68,17 @@ const PREWARM_PER_LANE = 2;
 const PREWARM_URL = 'https://www.tiktok.com/';
 
 /**
+ * How long a capture waits for an /im/fetch/ after the page opened its
+ * webcast socket before settling on the socket alone. Since 2026-12-15
+ * TikTok's live page no longer issues /webcast/im/fetch/: it enters the room
+ * and opens the push socket directly, so waiting for the fetch timed out
+ * every capture. The socket URL plus the page's cookie jar is the session
+ * the lease serves; a page that still fetches wins within the grace and
+ * keeps its protobuf.
+ */
+const SOCKET_ONLY_GRACE_MS = 3_000;
+
+/**
  * Rejection marker for a race attempt that lost to another racer (or was
  * cancelled by the race owner after a winner settled): not a lane failure.
  * captureRoom's rejection handler checks the marker and skips
@@ -158,9 +169,13 @@ export interface ViewerPoolOptions {
 }
 
 export interface RoomCapture {
-  /** The room TikTok actually served (from the fetch URL). */
+  /** The room TikTok actually served (from the fetch or socket URL). */
   roomId: string;
-  /** /im/fetch/ protobuf body, base64. Caller decodes with connector schemas. */
+  /**
+   * /im/fetch/ protobuf body, base64. Caller decodes with connector schemas.
+   * Empty when the page opened its webcast socket without an im/fetch
+   * (TikTok's live page since 2026-12-15); the socket is the capture then.
+   */
   protoBase64: string;
   /** Set-Cookie content of the fetch + the page session's cookies. */
   cookieHeader: string;
@@ -286,6 +301,8 @@ export class ViewerPool {
   private readonly tabs = new Map<string, TabEntry>();
   /** username -> compound lane key, so a room keeps its browser identity. */
   private readonly roomLane = new Map<string, string>();
+  /** In-flight capture per room; concurrent callers share it (captureRoom). */
+  private readonly capturing = new Map<string, Promise<RoomCapture>>();
   private roundRobin = 0;
   /** Idle eviction on a clock: captures can be hours apart. */
   private readonly sweep: ReturnType<typeof setInterval>;
@@ -533,6 +550,7 @@ export class ViewerPool {
       wsUrl: entry.wsUrl,
       cookieHeader: cookies,
       roomId: entry.roomId,
+      room: username,
       userAgent: VIEWER_UA,
       proxyHost: lane?.host ?? '',
       capturedAt: entry.capturedAt
@@ -629,8 +647,36 @@ export class ViewerPool {
    * one attempt, not maxLaneAttempts sequential ones. Race losers are
    * cancelled clean: their page closes, but the lane is not benched and the
    * winner's warm tab stays registered.
+   *
+   * Concurrent callers for the SAME room share one capture. Each capture
+   * opens its own page and registration is last-writer-wins, so a second
+   * concurrent capture displaces the first's entry in `tabs` — and every
+   * path that can close a page (evictIdleTabs, closeTab, recycleTab,
+   * giveUp) reaches it through `tabs`, so the displaced page would stay
+   * open on the live room forever, rendering under llvmpipe. That leak is
+   * what pinned the signer at 97% of its CPU limit on 2026-11-19; the lease
+   * path reaches it whenever two listener pods lease at once, because
+   * captureCandidates checks hasTab before it awaits and both callers pass.
+   *
+   * `freshPage` captures (the TabRecycler) neither join nor are joined: the
+   * recycler exists to replace a room's page and manages the old page's
+   * lifetime itself.
    */
   async captureRoom(
+    username: string,
+    options: { timeoutMs?: number; freshPage?: boolean } = {}
+  ): Promise<RoomCapture> {
+    if (options.freshPage) return this.runCapture(username, options);
+    const running = this.capturing.get(username);
+    if (running) return running;
+    const capture = this.runCapture(username, options).finally(() => {
+      this.capturing.delete(username);
+    });
+    this.capturing.set(username, capture);
+    return capture;
+  }
+
+  private async runCapture(
     username: string,
     { timeoutMs = 180_000, freshPage = false }: { timeoutMs?: number; freshPage?: boolean } = {}
   ): Promise<RoomCapture> {
@@ -680,7 +726,22 @@ export class ViewerPool {
     if (firstResult.ok) return recordSuccess(firstLane, firstResult.capture, 1);
     recordFailure(firstLane, firstResult.error.message, 1);
     if (firstLane.consecutiveFailures >= PROFILE_ROTATE_FAILURES) {
-      await this.rotateLaneProfile(firstLane);
+      // Rotation closes the lane's browser, and every warm tab on it goes
+      // with it. While one of them still serves a session, the failures
+      // are about the rooms being captured (offline, age-gated), not the
+      // profile: wiping it traded working sessions for a guess, which is
+      // how 2026-12-15's capture failures became a no_warm_session outage.
+      // The count keeps accruing, so the lane rotates once nothing serves.
+      const serving = this.servingRoomCount(firstLane);
+      if (serving > 0) {
+        this.options.logger?.warn('lane profile rotation deferred: lane still serves warm sessions', {
+          lane: firstLane.host || 'direct',
+          consecutive_failures: firstLane.consecutiveFailures,
+          serving_rooms: serving
+        });
+      } else {
+        await this.rotateLaneProfile(firstLane);
+      }
     }
 
     // Race the remaining candidate lanes: first capture wins, losers are
@@ -746,6 +807,18 @@ export class ViewerPool {
   private captureFailure(failures: Array<{ lane: string; error: string }>): Error {
     const summary = failures.map((f) => `${f.lane}: ${f.error}`).join(' | ');
     return new Error(`viewer capture failed across ${failures.length} lane(s): ${summary}`);
+  }
+
+  /** Registered tabs on this lane that still hold a leasable session. */
+  private servingRoomCount(lane: ProxyLane): number {
+    const key = laneKey(lane.host, lane.klass);
+    let serving = 0;
+    for (const [username, pinnedKey] of this.roomLane) {
+      if (pinnedKey !== key) continue;
+      const tab = this.tabs.get(username);
+      if (tab && tab.wsUrl !== '' && !tab.page.isClosed()) serving++;
+    }
+    return serving;
   }
 
   /**
@@ -981,6 +1054,8 @@ export class ViewerPool {
     let cancelled = false;
     let fail: ReturnType<typeof setTimeout> | undefined;
     let heartbeat: ReturnType<typeof setTimeout> | undefined;
+    /** Armed when the webcast socket opens; settles without an im/fetch. */
+    let socketSettle: ReturnType<typeof setTimeout> | undefined;
     let page: Page | null = null;
     /** CDP tap for the webcast push WS URL; closed on every settle path. */
     let cdp: CDPSession | null = null;
@@ -1009,6 +1084,7 @@ export class ViewerPool {
       cancelled = true;
       clearTimeout(fail);
       clearTimeout(heartbeat);
+      clearTimeout(socketSettle);
       if (page && onResponse) page.off('response', onResponse);
       if (page) void page.close().catch(() => undefined);
       closeCdpOnce();
@@ -1065,6 +1141,7 @@ export class ViewerPool {
           cancelled = true;
           clearTimeout(fail);
           clearTimeout(heartbeat);
+          clearTimeout(socketSettle);
           capturePage.off('response', onResponse!);
           closeCdpOnce();
           // Drop the tab only when this page is the room's registered one:
@@ -1081,25 +1158,16 @@ export class ViewerPool {
           reject(new Error(`${message} (proxy ${lane.host || 'direct'})`));
         };
         fail = setTimeout(() => {
-          void giveUp(`im/fetch 200 not captured within ${timeoutMs}ms`);
+          void giveUp(`no im/fetch 200 or webcast socket within ${timeoutMs}ms`);
         }, timeoutMs);
 
-        onResponse = async (response: {
-          url(): string;
-          status(): number;
-          buffer(): Promise<Buffer>;
-        }) => {
+        /**
+         * Register the room's tab and resolve. `fetched` is the im/fetch
+         * exchange when the page made one; null settles on the webcast
+         * socket alone (wsUrl set by the CDP tap).
+         */
+        const settle = async (fetched: { url: string; buf: Buffer } | null) => {
           if (cancelled) return;
-          const url = response.url();
-          if (!url.includes('/webcast/im/fetch/')) return;
-          if (response.status() !== 200) return;
-          let buf: Buffer;
-          try {
-            buf = await response.buffer();
-          } catch {
-            return;
-          }
-          if (buf.length < 1000) return; // keepalive/empty shapes are not a capture
           const loseRace = async () => {
             // A racer that reached a capture but is not the race's winner:
             // close our own page, keep the winner's registration intact.
@@ -1108,6 +1176,7 @@ export class ViewerPool {
             cancelled = true;
             clearTimeout(fail);
             clearTimeout(heartbeat);
+            clearTimeout(socketSettle);
             capturePage.off('response', onResponse!);
             closeCdpOnce();
             await capturePage.close().catch(() => undefined);
@@ -1125,12 +1194,14 @@ export class ViewerPool {
           cancelled = true;
           clearTimeout(fail);
           clearTimeout(heartbeat);
+          clearTimeout(socketSettle);
           capturePage.off('response', onResponse!);
           closeCdpOnce();
 
           try {
             const cookies = await cookieHeader(capturePage);
-            const roomId = new URL(url).searchParams.get('room_id') ?? username;
+            const servedUrl = fetched?.url ?? wsUrl;
+            const roomId = new URL(servedUrl).searchParams.get('room_id') ?? username;
             const previous = this.tabs.get(username);
             // Keep-on-empty: a re-capture of the SAME warm page whose SPA
             // nav did not open a fresh webcast socket keeps the previously
@@ -1156,7 +1227,7 @@ export class ViewerPool {
             releaseSlotOnce();
             resolve({
               roomId,
-              protoBase64: buf.toString('base64'),
+              protoBase64: fetched ? fetched.buf.toString('base64') : '',
               cookieHeader: cookies,
               userAgent: VIEWER_UA,
               proxyHost: lane.host,
@@ -1169,6 +1240,25 @@ export class ViewerPool {
           }
         };
 
+        onResponse = async (response: {
+          url(): string;
+          status(): number;
+          buffer(): Promise<Buffer>;
+        }) => {
+          if (cancelled) return;
+          const url = response.url();
+          if (!url.includes('/webcast/im/fetch/')) return;
+          if (response.status() !== 200) return;
+          let buf: Buffer;
+          try {
+            buf = await response.buffer();
+          } catch {
+            return;
+          }
+          if (buf.length < 1000) return; // keepalive/empty shapes are not a capture
+          await settle({ url, buf });
+        };
+
         // CDP tap for the webcast push WS URL, attached BEFORE navigation so
         // the socket's creation event cannot be missed (relay.ts solves the
         // same too-late problem with a page reload; here we are pre-nav).
@@ -1177,7 +1267,11 @@ export class ViewerPool {
         try {
           cdp = await capturePage.createCDPSession();
           cdp.on('Network.webSocketCreated', (params: { url: string }) => {
-            if (params.url.includes('webcast')) wsUrl = params.url;
+            if (!params.url.includes('webcast')) return;
+            wsUrl = params.url;
+            socketSettle ??= setTimeout(() => {
+              void settle(null);
+            }, SOCKET_ONLY_GRACE_MS);
           });
           await cdp.send('Network.enable');
         } catch {
@@ -1288,6 +1382,10 @@ export interface SessionLease {
   wsUrl: string;
   cookieHeader: string;
   roomId: string;
+  /** The warm room whose tab captured this session. Names the session
+   * itself: TikTok scores its connect-flag budget per session, so a
+   * consumer meters its WS connects against this value. */
+  room: string;
   userAgent: string;
   /** The lane the capture rode ("" = direct): the WS handshake must egress
    * via the same proxy or TikTok rejects it. */

@@ -84,7 +84,9 @@ type Grant struct {
 	InviteExpiresAt        *time.Time
 	SuspendedAt            *time.Time
 	LastActionAt           *time.Time
-	Platforms              []GrantLeg
+	// ChannelInfo is the per-moderator stream-info opt-in (migration 130, ADR-0095).
+	ChannelInfo bool
+	Platforms   []GrantLeg
 }
 
 // InviteDetails is a grant plus the context an invite holder needs before agreeing to moderate:
@@ -205,7 +207,8 @@ const grantColumns = `
 	m.accepted_at,
 	m.invite_expires_at,
 	m.suspended_at,
-	m.last_action_at`
+	m.last_action_at,
+	COALESCE(m.channel_info, FALSE)`
 
 func scanGrant(row pgx.Row) (Grant, error) {
 	var g Grant
@@ -213,6 +216,7 @@ func scanGrant(row pgx.Row) (Grant, error) {
 		&g.ID, &g.OverlayID, &g.ModeratorUserID, &g.Status, &g.Actions,
 		&g.InviteeLabel, &g.ModeratorDisplayName, &g.ExpectedPlatform, &g.ExpectedPlatformUserID,
 		&g.CreatedAt, &g.AcceptedAt, &g.InviteExpiresAt, &g.SuspendedAt, &g.LastActionAt,
+		&g.ChannelInfo,
 	)
 	return g, err
 }
@@ -307,7 +311,7 @@ func (r *Repository) legsFor(ctx context.Context, q pgx.Tx, grantID string) ([]G
 //
 // The overlay id scopes the write as well as the authorization: a grant id belonging to another
 // overlay must be invisible here, or an owner could edit somebody else's team by guessing an id.
-func (r *Repository) UpdateGrant(ctx context.Context, overlayID, grantID string, actions []string, legs map[string]bool) (Grant, error) {
+func (r *Repository) UpdateGrant(ctx context.Context, overlayID, grantID string, actions []string, legs map[string]bool, channelInfo *bool) (Grant, error) {
 	if _, err := uuid.Parse(grantID); err != nil {
 		return Grant{}, ErrGrantNotFound
 	}
@@ -334,6 +338,12 @@ func (r *Repository) UpdateGrant(ctx context.Context, overlayID, grantID string,
 		if _, err := tx.Exec(ctx,
 			`UPDATE overlay_moderators SET actions = $2 WHERE id = $1`, grantID, actions); err != nil {
 			return Grant{}, fmt.Errorf("update grant actions: %w", err)
+		}
+	}
+	if channelInfo != nil {
+		if _, err := tx.Exec(ctx,
+			`UPDATE overlay_moderators SET channel_info = $2 WHERE id = $1`, grantID, *channelInfo); err != nil {
+			return Grant{}, fmt.Errorf("update grant channel_info: %w", err)
 		}
 	}
 	for platform, enabled := range legs {
@@ -417,6 +427,7 @@ func scanInvite(row pgx.Row) (InviteDetails, string, error) {
 		&d.ID, &d.OverlayID, &d.ModeratorUserID, &d.Status, &d.Actions,
 		&d.InviteeLabel, &d.ModeratorDisplayName, &d.ExpectedPlatform, &d.ExpectedPlatformUserID,
 		&d.CreatedAt, &d.AcceptedAt, &d.InviteExpiresAt, &d.SuspendedAt, &d.LastActionAt,
+		&d.ChannelInfo,
 		&d.OverlayName, &d.OwnerDisplayName, &ownerUserID,
 	)
 	return d, ownerUserID, err

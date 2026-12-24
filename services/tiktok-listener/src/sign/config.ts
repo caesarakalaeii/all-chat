@@ -54,17 +54,16 @@
  *                  trust it.
  * - `self`       — We sign via the signer service's page capture. Euler is used only if our
  *                  signer throws and `selfSignFallback` is on.
- * - `pure-node`  — We lease the signer's shared WS session (GET /v1/session: a warm classic
+ * - `pure-node`  — We lease a warm WS session from the signer (GET /v1/session: a warm classic
  *                  room's wsUrl + cookie jar, cross-room entry per target room) and synthesize
  *                  the initial fetch result in-process. No Euler, no per-room capture. The
- *                  connect budget (maxWsConnectsPerHour) is PER POD: the leased session's
- *                  flag budget is shared by every pod leasing it, so N connect-capable
- *                  replicas enforce N x the per-pod cap — keep ONE connect-capable replica
- *                  in pure-node rollouts, or divide the cap across them with
- *                  TIKTOK_MAX_WS_CONNECTS_PER_HOUR (PR 4 deployment assumption).
+ *                  connect budget is a per-pod token bucket (maxWsConnectsPerHour sustained,
+ *                  wsConnectBurst back to back). In prod every pod dials on the one session
+ *                  the signer keeps warm, whatever TIKTOK_LEASE_CONSUMER asks for, so that
+ *                  session sees replicas x the per-pod rate.
  *                  The premium fallback tier is ON in this mode: promotion
  *                  warms the target-room tab on the signer before attaching the relay
- *                  (PR 3, sign/warm-target-tab.ts).
+ *                  (sign/warm-target-tab.ts).
  */
 export type SignerMode = 'euler' | 'shadow' | 'self' | 'pure-node';
 
@@ -123,17 +122,30 @@ export interface SignConfiguration {
   eulerApiKey: string;
 
   /**
-   * WS connects this pod may sign per rolling hour, under `pure-node`.
+   * Sustained WS connects this pod may sign per hour, under `pure-node`:
+   * the refill rate of the connect token bucket.
    *
-   * Per pod, but spent against the ONE session leased from the signer, so the
-   * fleet enforces `replicas x this`. It has to be divided by the number of
-   * connect-capable replicas to stay under that session's ~15/hour flag
-   * threshold — see the `pure-node` note on SignerMode. Configurable because
-   * nothing inside the pod can know its own replica count, and the
-   * two-replica rollout at the 12/hour default exhausted the shared budget in
-   * production (2026-11-18).
+   * The signer keeps one warm tab and leases it to every pod, so the one
+   * session carries replicas x this rate. Size it as the fleet rate
+   * divided by the replica count.
    */
   maxWsConnectsPerHour: number;
+
+  /**
+   * WS connects this pod may sign back to back after a quiet spell, under
+   * `pure-node`: the capacity of the connect token bucket.
+   */
+  wsConnectBurst: number;
+
+  /**
+   * Stable key identifying this pod to the signer's lease endpoint, so it is
+   * assigned its own warm session rather than the fleet's first servable one.
+   *
+   * The pod name, passed in by the downward API: nothing inside the pod can
+   * otherwise distinguish itself from its replicas. Empty keeps the
+   * pre-assignment behaviour, where every pod shares one session.
+   */
+  leaseConsumer: string;
 }
 
 function readBool(raw: string | undefined, fallback: boolean): boolean {
@@ -183,7 +195,9 @@ export function loadSignConfiguration(env: NodeJS.ProcessEnv = process.env): Sig
     // the Business-plan error on every connect.
     enableExtendedGiftInfo: readBool(env.TIKTOK_EXTENDED_GIFT_INFO, signerMode === 'self'),
     eulerApiKey: (env.SIGN_API_KEY ?? '').trim(),
-    maxWsConnectsPerHour: readPositiveInt(env.TIKTOK_MAX_WS_CONNECTS_PER_HOUR, 12)
+    maxWsConnectsPerHour: readPositiveInt(env.TIKTOK_MAX_WS_CONNECTS_PER_HOUR, 18),
+    wsConnectBurst: readPositiveInt(env.TIKTOK_WS_CONNECT_BURST, 12),
+    leaseConsumer: (env.TIKTOK_LEASE_CONSUMER ?? '').trim()
   };
 }
 
@@ -203,7 +217,7 @@ export function eulerStillReachableForSignature(config: SignConfiguration): bool
       return config.selfSignFallback;
     case 'pure-node':
       // No Euler leg exists on this path — selfSignFallback does not
-      // apply; the capture-based fallback tier is PR 3's machinery.
+      // apply; the capture-based fallback tier machinery is shared.
       return false;
   }
 }

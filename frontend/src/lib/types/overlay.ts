@@ -145,6 +145,8 @@ export interface EventSettings {
   // Kick
   enable_kick_subs: boolean
   enable_kick_gifts: boolean
+  enable_kick_hosts: boolean
+  enable_kick_follows: boolean
   // TikTok
   enable_tiktok_likes: boolean
   enable_tiktok_gifts: boolean
@@ -189,6 +191,15 @@ export interface DisplaySettings {
   notification_sound_url?: string
   notification_sound_volume?: number
   notification_sound_cooldown?: number
+  /**
+   * Pending Twitch AutoMod holds render inline in the chat feed (monitor Chat
+   * panel, and the OBS overlay of a signed-in owner). Absent = false: holds
+   * then appear only in the monitor's activity log. Owner-only by transport —
+   * the gateway sends mod_action frames to verified-owner sockets only — so
+   * viewers and anonymous OBS sources never see them regardless of this
+   * toggle.
+   */
+  show_automod_holds?: boolean
 
   // --- Phase 13: Text-to-speech (D-24) ---
 
@@ -225,6 +236,14 @@ export interface DisplaySettings {
 
 export interface FilterSettings {
   banned_words?: string[]
+  /**
+   * What a banned_words match does to the message. 'hide' drops the whole
+   * message client-side, which is what every overlay did before this setting
+   * existed and what an absent or unrecognised value still means. 'mask' makes
+   * the message-processor star the matched text out before publishing, so the
+   * message arrives censored and is rendered rather than dropped.
+   */
+  keyword_action?: 'hide' | 'mask'
   banned_users?: string[]
   min_message_length?: number
   hide_commands?: boolean
@@ -375,7 +394,6 @@ export interface CreditRollConfig {
   leaderboard_top_n: number
   leaderboard_sort_by: 'value' | 'count'
   scroll_speed: number
-  display_duration_seconds: number
   /** How long the roll holds its end before it starts over (migration 124). */
   restart_delay_seconds?: number
   background_opacity: number

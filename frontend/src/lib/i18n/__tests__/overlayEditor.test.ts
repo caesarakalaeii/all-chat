@@ -885,6 +885,7 @@ describe('message settings copy', () => {
       'How new messages appear on the overlay'
     )
     expect(t('overlayEditor.messages.animationDefault')).toBe('Fade + slide up (default)')
+    expect(t('overlayEditor.messages.animationNone')).toBe('None (appear instantly)')
     expect(t('overlayEditor.messages.animationFlyLeft')).toBe('Fly in from left')
     expect(t('overlayEditor.messages.animationFlyRight')).toBe('Fly in from right')
     expect(t('overlayEditor.messages.animationFlySpring')).toBe('Fly in with overshoot')
@@ -1105,10 +1106,6 @@ describe('credit roll settings copy', () => {
     // One key with the value in it, shared by the two sliders below it, rather
     // than a bare 'Current:' label glued to a number at the render site.
     expect(t('overlayEditor.credits.currentValue', { value: 50 })).toBe('Current: 50')
-    expect(t('overlayEditor.credits.durationLabel')).toBe('Display Duration (seconds)')
-    expect(t('overlayEditor.credits.durationHint')).toBe(
-      'The shortest time the roll runs before it starts over (10-300 seconds). A roll too long to fit scrolls to its end and waits out the pause first.'
-    )
     expect(t('overlayEditor.credits.restartDelayLabel')).toBe('Pause Before Restart (seconds)')
     expect(t('overlayEditor.credits.restartDelayHint')).toBe(
       'How long the end of the roll stays on screen before it starts over (0-3600 seconds).'
@@ -1266,16 +1263,13 @@ describe('event display settings page copy', () => {
     )
   })
 
-  it('keeps the Kick event toggles and the reverse-engineering caveat', () => {
+  it('keeps the Kick event toggles and says which events ride the undocumented feed', () => {
     expect(t('overlayEditor.eventSettings.kickSubsLabel')).toBe('Subscriptions')
-    expect(t('overlayEditor.eventSettings.kickSubsDescription')).toBe('Kick channel subscriptions')
-    // The render site spelled the ampersand &amp;; a catalog string is not HTML.
-    expect(t('overlayEditor.eventSettings.kickGiftsLabel')).toBe('Gifts & Donations')
-    expect(t('overlayEditor.eventSettings.kickGiftsDescription')).toBe(
-      'Gift subscriptions and donations'
-    )
-    expect(t('overlayEditor.eventSettings.kickCaveat')).toBe(
-      '⚠️ Kick events require reverse-engineering and may not be available yet.'
+    expect(t('overlayEditor.eventSettings.kickGiftsLabel')).toBe('Gifted subs & KICKs')
+    expect(t('overlayEditor.eventSettings.kickHostsLabel')).toBe('Hosts')
+    expect(t('overlayEditor.eventSettings.kickFollowsLabel')).toBe('Follows')
+    expect(t('overlayEditor.eventSettings.kickCaveat')).toContain(
+      'Kick does not document and can change without notice'
     )
   })
 

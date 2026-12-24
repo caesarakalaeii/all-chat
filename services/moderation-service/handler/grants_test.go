@@ -49,6 +49,7 @@ type fakeGrantStore struct {
 		OverlayID, GrantID string
 		Actions            []string
 		Legs               map[string]bool
+		ChannelInfo        *bool
 	}
 	revokedOK   bool
 	revokeErr   error
@@ -84,12 +85,13 @@ func (f *fakeGrantStore) ListGrants(context.Context, string) ([]repository.Grant
 	return f.grants, f.listErr
 }
 
-func (f *fakeGrantStore) UpdateGrant(_ context.Context, overlayID, grantID string, actions []string, legs map[string]bool) (repository.Grant, error) {
+func (f *fakeGrantStore) UpdateGrant(_ context.Context, overlayID, grantID string, actions []string, legs map[string]bool, channelInfo *bool) (repository.Grant, error) {
 	f.updateCalls = append(f.updateCalls, struct {
 		OverlayID, GrantID string
 		Actions            []string
 		Legs               map[string]bool
-	}{overlayID, grantID, actions, legs})
+		ChannelInfo        *bool
+	}{overlayID, grantID, actions, legs, channelInfo})
 	return f.updated, f.updateErr
 }
 

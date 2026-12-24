@@ -27,6 +27,17 @@ const (
 	ActionTimeout Action = "timeout" // remove a user's messages for a duration
 	ActionBan     Action = "ban"     // permanently remove a user
 	ActionUnban   Action = "unban"   // lift a ban/timeout
+	// ActionAutomod resolves a Twitch AutoMod-held message (approve or deny it in
+	// Twitch's queue). Owner-only by contract: the scope sits on the mod-log
+	// (broadcaster) credential, which auth-service never delegates, so it is
+	// deliberately NOT in DelegatableActions — a delegated moderator gets the
+	// same refusal as any unsupported action.
+	ActionAutomod Action = "automod"
+	// ActionChannelInfo is the audit-row action name for stream-info edits (ADR-0095). It
+	// is deliberately NOT in DelegatableActions: the moderator's own consent screen must
+	// never request its scopes, because no platform offers a delegated channel-editing
+	// grant — the write runs with the streamer's credential instead.
+	ActionChannelInfo Action = "channel_info"
 )
 
 // Reasons explaining why a source is not (currently) moderatable.
@@ -72,7 +83,10 @@ const (
 // shared_overlay is absent by design: a recipient must not moderate the original
 // streamer's channel (least-privilege / owner-only authorization).
 var PlatformActions = map[string][]Action{
-	"twitch": {ActionDelete, ActionTimeout, ActionBan, ActionUnban},
+	// Twitch only, owner only: resolve a message AutoMod is holding. A delegated
+	// moderator is refused before dispatch (the scope is never delegated), so the
+	// platform matrix stays owner-path-only.
+	"twitch": {ActionDelete, ActionTimeout, ActionBan, ActionUnban, ActionAutomod},
 	// Kick supports the full set, across two scopes: delete needs
 	// moderation:chat_message:manage, the rest moderation:ban. Delete was believed absent
 	// until ADR-0048 found the endpoint; a streamer who consented before then holds only
@@ -123,6 +137,10 @@ const (
 	ScopeTwitchManageMessages = "moderator:manage:chat_messages"
 	// ScopeTwitchManageBannedUsers permits timeout/ban/unban.
 	ScopeTwitchManageBannedUsers = "moderator:manage:banned_users"
+	// ScopeTwitchManageAutoMod permits resolving AutoMod-held messages. Granted by
+	// the mod-log opt-in (it is one of the nine scopes there), so an owner with a
+	// working moderation log always holds it.
+	ScopeTwitchManageAutoMod = "moderator:manage:automod"
 )
 
 // ActionsForTwitchScopes maps a Twitch token's granted scopes to the moderation
@@ -157,6 +175,8 @@ func RequiredTwitchScope(a Action) string {
 		return ScopeTwitchManageMessages
 	case ActionTimeout, ActionBan, ActionUnban:
 		return ScopeTwitchManageBannedUsers
+	case ActionAutomod:
+		return ScopeTwitchManageAutoMod
 	default:
 		return ""
 	}
@@ -394,6 +414,10 @@ type DispatchRequest struct {
 	TargetUserID    string // timeout/ban/unban
 	DurationSeconds int    // timeout (0 => permanent ban)
 	Reason          string
+	// HeldMessageID is the Twitch msg_id of the AutoMod-held message (automod action).
+	HeldMessageID string
+	// AutoModDecision is AutoModDecisionApprove or AutoModDecisionDeny (automod action).
+	AutoModDecision string
 }
 
 // DispatchOutcome is the result classification of a platform dispatch.
@@ -470,6 +494,11 @@ const (
 	// alternative was a bare 502, which tells a streamer that moderation is broken when in fact the
 	// platform protected the person they aimed at.
 	DispatchTargetNotActionable
+	// DispatchAutoModNotPending: Twitch no longer has the held message queued (400/404 —
+	// already resolved or expired), so there is nothing to approve or deny. Not a failure
+	// in All-Chat and not fixable by anyone: the handler surfaces it as 409
+	// automod_not_pending so the UI can mark the row resolved rather than retry.
+	DispatchAutoModNotPending
 )
 
 // DispatchResult is what a Dispatcher reports back to the handler.
@@ -489,6 +518,28 @@ type DispatchResult struct {
 // PlatformSupported reports whether the platform has any moderation support at all.
 func PlatformSupported(platform string) bool {
 	return len(PlatformActions[platform]) > 0
+}
+
+// AutoModDecisionApprove / AutoModDecisionDeny are the two ways a held message can be
+// resolved in Twitch's AutoMod queue.
+const (
+	AutoModDecisionApprove = "approve"
+	AutoModDecisionDeny    = "deny"
+)
+
+// AutoModRequest resolves a Twitch AutoMod-held message. held_message_id is Twitch's own
+// msg_id (the `held_message_id` the eventsub listener reports on an automod_hold frame);
+// decision is approve or deny. Owner-only, Twitch-only.
+type AutoModRequest struct {
+	Platform      string `json:"platform" binding:"required"`
+	ChannelID     string `json:"channel_id" binding:"required"`
+	HeldMessageID string `json:"held_message_id" binding:"required"`
+	Decision      string `json:"decision" binding:"required"`
+}
+
+// ValidAutoModDecision reports whether d is one of the two accepted decisions.
+func ValidAutoModDecision(d string) bool {
+	return d == AutoModDecisionApprove || d == AutoModDecisionDeny
 }
 
 // DeleteRequest removes a single message. native_message_id is the platform's own
@@ -535,9 +586,14 @@ type SourceCapability struct {
 	Moderatable bool   `json:"moderatable"`
 	// CanSend reports whether the owner can send chat to this source from the monitor
 	// view (the chat-send scope is granted). Independent of Moderatable/Actions.
-	CanSend bool     `json:"can_send"`
-	Reason  string   `json:"reason,omitempty"`
-	Actions []Action `json:"actions"`
+	CanSend bool `json:"can_send"`
+	// CanEditChannelInfo reports whether the caller's path can edit this source's stream
+	// info (title/category; ADR-0095). For an owner that is their credential's scope; for a
+	// delegated moderator it additionally requires the grant's channel_info flag. A lookup
+	// failure degrades to false, same rule as CanSend.
+	CanEditChannelInfo bool     `json:"can_edit_channel_info"`
+	Reason             string   `json:"reason,omitempty"`
+	Actions            []Action `json:"actions"`
 }
 
 // Capabilities is the response of the capabilities endpoint: which role the caller holds on the
@@ -575,8 +631,12 @@ type Capabilities struct {
 	// AdBreaksGranted reports whether the OWNER's Twitch credential already holds
 	// channel:read:ads, so the monitor stops offering the ad break opt-in. Same safe-answer
 	// rule as ModLogGranted: false means "offer it".
-	AdBreaksGranted bool               `json:"ad_breaks_granted"`
-	Sources         []SourceCapability `json:"sources"`
+	AdBreaksGranted bool `json:"ad_breaks_granted"`
+	// ChannelInfoEnabled reports whether the channel-info feature gate (ADR-0008, ADR-0095)
+	// is open for the overlay OWNER — the same owner-keyed rule as Enabled. False is the
+	// safe answer and covers a moderator, a caller with no role, and any gate-lookup failure.
+	ChannelInfoEnabled bool               `json:"channel_info_enabled"`
+	Sources            []SourceCapability `json:"sources"`
 }
 
 // ActionsForModeratorScopes maps a delegated moderator's OWN granted scopes to the actions they

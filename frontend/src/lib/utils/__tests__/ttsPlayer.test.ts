@@ -380,7 +380,7 @@ describe('D-31 priority events', () => {
   })
 
   // Test 15 — raid prefix
-  it('raid event with viewers=42 produces "display_name raided with 42 viewers"', async () => {
+  it('raid event with viewer_count=42 produces "display_name raided with 42 viewers"', async () => {
     const p = createTTSPlayer(defaultSettings)
     p.speak(
       makeEventMessage('raid', {
@@ -389,12 +389,49 @@ describe('D-31 priority events', () => {
           tier: 'high',
           duration: 5,
           is_update: false,
-          metadata: { viewers: 42 },
+          metadata: { viewer_count: 42 },
         },
       })
     )
     await flushMicrotasks()
     expect(lastUtterance?.text).toBe('Alice raided with 42 viewers')
+  })
+
+  // Test 15b — raid count carried only in event.value.amount
+  it('raid event with no metadata count falls back to event.value.amount', async () => {
+    const p = createTTSPlayer(defaultSettings)
+    p.speak(
+      makeEventMessage('raid', {
+        event: {
+          type: 'raid',
+          tier: 'high',
+          duration: 5,
+          is_update: false,
+          value: { amount: 10, currency: '', display_text: '10 viewers' },
+          metadata: {},
+        },
+      })
+    )
+    await flushMicrotasks()
+    expect(lastUtterance?.text).toBe('Alice raided with 10 viewers')
+  })
+
+  // Test 15c — pre-rename events only carry metadata.viewers
+  it('raid event with legacy metadata.viewers still reads that count', async () => {
+    const p = createTTSPlayer(defaultSettings)
+    p.speak(
+      makeEventMessage('raid', {
+        event: {
+          type: 'raid',
+          tier: 'high',
+          duration: 5,
+          is_update: false,
+          metadata: { viewers: 7 },
+        },
+      })
+    )
+    await flushMicrotasks()
+    expect(lastUtterance?.text).toBe('Alice raided with 7 viewers')
   })
 
   // Test 16 — bits prefix

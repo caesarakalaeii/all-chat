@@ -87,7 +87,7 @@ func (h *ChatSendHandler) WithYouTubeTokenSource(ts YouTubeTokenSource) *ChatSen
 type sendErrKind string
 
 const (
-	sendErrUpstream     sendErrKind = "send_failed"     // platform 5xx / network → 502
+	sendErrUpstream     sendErrKind = "send_failed"     // platform 4xx → 422; platform 408/429/5xx / network → 503
 	sendErrMissingScope sendErrKind = "missing_scope"   // platform 403 → 403, prompt opt-in
 	sendErrReauth       sendErrKind = "reauth_required" // platform 401 → 401, prompt re-login
 	sendErrOffline      sendErrKind = "stream_offline"  // not live → 422
@@ -95,12 +95,30 @@ const (
 	sendErrDropped      sendErrKind = "message_dropped" // platform accepted but did not deliver → 422
 )
 
+// maxSendErrorDetail caps, in runes, how much of a platform's own error message is
+// passed on to a client.
+const maxSendErrorDetail = 200
+
+// platformText turns text a platform put in a response into what may be passed on to a
+// client: one line of at most maxSendErrorDetail runes. Everything copied from a platform
+// response into one of ours goes through here.
+func platformText(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > maxSendErrorDetail {
+		s = string(r[:maxSendErrorDetail])
+	}
+	return s
+}
+
 // streamerSendError carries a classified streamer-send failure. detail is the
-// platform's own human-readable explanation, when it gave one.
+// platform's own human-readable explanation, when it gave one. rejected marks a
+// platform 4xx that sending the same message again would not get past: any 4xx but
+// 401/403, which have their own kinds, and 408/429, where trying again is the fix.
 type streamerSendError struct {
-	kind   sendErrKind
-	msg    string
-	detail string
+	kind     sendErrKind
+	msg      string
+	detail   string
+	rejected bool
 }
 
 // sendErrorDetail returns the platform's explanation carried by a send error, or "".
@@ -116,20 +134,27 @@ func (e *streamerSendError) Error() string { return e.msg }
 
 // classifyPlatformStatus maps a platform HTTP error response to a typed send error:
 // 401 ⇒ re-auth (token expired/invalid), 403 ⇒ missing scope (prompt the opt-in),
-// anything else ⇒ an upstream failure. Previously every platform error surfaced as a
-// raw 502, so the monitor could not tell "needs re-consent" from "platform hiccup".
+// anything else ⇒ an upstream failure, marked rejected for a 4xx a retry would not get
+// past (see streamerSendError). Previously every platform error surfaced as a raw 502,
+// so the monitor could not tell "needs re-consent" from "platform hiccup".
+//
+// detail is only ever the platform's JSON "message" field: the raw body stays in msg
+// for the log and never reaches a client.
 func classifyPlatformStatus(platform string, status int, body string) *streamerSendError {
 	var parsed struct {
 		Message string `json:"message"`
 	}
 	_ = json.Unmarshal([]byte(body), &parsed)
+	detail := platformText(parsed.Message)
 	switch status {
 	case http.StatusUnauthorized:
-		return &streamerSendError{kind: sendErrReauth, msg: fmt.Sprintf("%s auth rejected (401): %s", platform, body), detail: parsed.Message}
+		return &streamerSendError{kind: sendErrReauth, msg: fmt.Sprintf("%s auth rejected (401): %s", platform, body), detail: detail}
 	case http.StatusForbidden:
-		return &streamerSendError{kind: sendErrMissingScope, msg: fmt.Sprintf("%s missing send scope (403): %s", platform, body), detail: parsed.Message}
+		return &streamerSendError{kind: sendErrMissingScope, msg: fmt.Sprintf("%s missing send scope (403): %s", platform, body), detail: detail}
 	default:
-		return &streamerSendError{kind: sendErrUpstream, msg: fmt.Sprintf("%s API error: status=%d body=%s", platform, status, body), detail: parsed.Message}
+		retryable := status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
+		return &streamerSendError{kind: sendErrUpstream, msg: fmt.Sprintf("%s API error: status=%d body=%s", platform, status, body), detail: detail,
+			rejected: status >= 400 && status < 500 && !retryable}
 	}
 }
 
@@ -155,7 +180,7 @@ func twitchSendError(resp *http.Response) error {
 	}
 	reason, detail := "no reason given", ""
 	if d := out.Data[0].DropReason; d != nil {
-		reason, detail = d.Code+": "+d.Message, d.Message
+		reason, detail = platformText(d.Code+": "+d.Message), platformText(d.Message)
 	}
 	return &streamerSendError{kind: sendErrDropped, msg: "twitch dropped the message (" + reason + ")", detail: detail}
 }
@@ -179,19 +204,30 @@ func streamerSendHTTPResponse(platform string, err error) (int, gin.H) {
 			return http.StatusUnprocessableEntity, gin.H{"error": string(sendErrDropped), "platform": platform, "details": se.msg}
 		}
 	}
+	// The phrase rules come first: a platform 4xx whose body says the stream is not
+	// live keeps that specific answer, and only what they do not recognise falls to
+	// the generic rejection.
 	status, desc := classifySendError(err.Error())
 	code := string(sendErrUpstream)
-	if status == http.StatusUnauthorized {
+	switch {
+	case status == http.StatusUnauthorized:
 		code = string(sendErrReauth)
-	} else if status == http.StatusUnprocessableEntity {
+	case status == http.StatusUnprocessableEntity:
 		code = "unavailable"
+	case se != nil && se.rejected:
+		// Never empty: the monitor reads a 422 without details as "stream offline".
+		status, desc = http.StatusUnprocessableEntity, "The platform rejected the message."
+		if se.detail != "" {
+			desc = "The platform rejected the message: " + se.detail
+		}
 	}
 	return status, gin.H{"error": code, "platform": platform, "details": desc}
 }
 
 // classifySendError returns the appropriate HTTP status code and a user-friendly
-// description based on the error message. Prevents returning 502 for errors that
-// are not actual gateway failures.
+// description based on the error message. It never answers 502 or 504: the CDN in
+// front of the API replaces the body of an origin 502/504 with its own HTML page,
+// so the client would lose the JSON error it needs (#1188).
 func classifySendError(errMsg string) (int, string) {
 	// Stream offline / not live — normal condition, not a server error
 	for _, s := range []string{
@@ -229,7 +265,7 @@ func classifySendError(errMsg string) (int, string) {
 		}
 	}
 	// Everything else is an actual upstream failure
-	return http.StatusBadGateway, "Failed to deliver your message. Please try again."
+	return http.StatusServiceUnavailable, "Failed to deliver your message. Please try again."
 }
 
 // ViewerRepositoryInterface defines the interface for viewer repository operations
@@ -884,39 +920,11 @@ func (h *ChatSendHandler) sendStreamerKickMessage(ctx context.Context, user *mod
 	if err != nil {
 		return err
 	}
-
-	reqBody := map[string]interface{}{
-		"type":                "user",
-		"content":             message,
-		"broadcaster_user_id": broadcasterID,
-	}
-
-	bodyBytes, err := json.Marshal(reqBody)
+	bodyBytes, err := kickUserChatBody(broadcasterID, message)
 	if err != nil {
-		return fmt.Errorf("failed to marshal request body: %w", err)
+		return err
 	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.kick.com/public/v1/chat", bytes.NewBuffer(bodyBytes))
-	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", accessToken))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := h.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("failed to send request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return classifyPlatformStatus("kick", resp.StatusCode, string(body))
-	}
-
-	return nil
+	return h.postKickChat(ctx, accessToken, bodyBytes)
 }
 
 // streamerSendResult is one platform's outcome in a send-to-all response.
@@ -1804,17 +1812,11 @@ func (h *ChatSendHandler) sendKickMessage(ctx context.Context, session *models.V
 		return fmt.Errorf("streamer has no Kick account linked")
 	}
 
-	// Prepare request body
-	// Kick API expects: {"type": "user", "content": "message", "broadcaster_user_id": 123456}
-	reqBody := map[string]interface{}{
-		"type":                "user",
-		"content":             message,
-		"broadcaster_user_id": *streamer.KickID,
-	}
-
-	bodyBytes, err := json.Marshal(reqBody)
+	bodyBytes, err := kickUserChatBody(*streamer.KickID, message)
 	if err != nil {
-		return fmt.Errorf("failed to marshal request body: %w", err)
+		// A viewer cannot repair the streamer's Kick id, and classifySendError answers
+		// "no Kick account" with 422 where an unclassified error gets a retryable 503.
+		return fmt.Errorf("streamer has no Kick account linked: %w", err)
 	}
 
 	// Create HTTP request

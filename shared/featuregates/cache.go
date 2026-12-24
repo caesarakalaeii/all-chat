@@ -185,6 +185,13 @@ const (
 	// premium while alerts and chat commands themselves are free. Pasting a URL,
 	// the built-in presets and KLIPY GIF search need no upload. Listing and
 	// deleting your own uploads are never gated.
+
+	// GateChannelInfo is the feature key for editing stream title/category
+	// (ADR-0095). Seeded premium-only (migration 130) and keyed on the overlay
+	// OWNER, like GateModeration: a premium streamer's moderators get it for free
+	// via their grant flag. Flip to is_premium=false to graduate to all users.
+	GateChannelInfo = "channel_info"
+
 	GateMediaUpload = "media_upload"
 )
 
