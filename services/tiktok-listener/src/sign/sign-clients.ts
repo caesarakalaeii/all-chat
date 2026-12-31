@@ -38,7 +38,7 @@
 
 import type { SignerMode } from './config.js';
 import { SelfSigner } from './self.js';
-import { PureNodeSigner } from './pure-node.js';
+import { PureNodeSigner, type ConnectBudgetStore } from './pure-node.js';
 
 /** Construction inputs the callers in index.ts already hold. */
 export interface SignClientDeps {
@@ -50,10 +50,12 @@ export interface SignClientDeps {
   selfTimeoutMs?: number;
   /** PureNodeSigner lease timeout (30 s default — a lease is fast). */
   sessionTimeoutMs?: number;
-  /** TIKTOK_MAX_WS_CONNECTS_PER_HOUR: this pod's sustained connect rate. */
+  /** TIKTOK_MAX_WS_CONNECTS_PER_HOUR: the sustained connect rate. */
   maxWsConnectsPerHour?: number;
-  /** TIKTOK_WS_CONNECT_BURST: connects this pod may make back to back. */
+  /** TIKTOK_WS_CONNECT_BURST: connects that may be made back to back. */
   wsConnectBurst?: number;
+  /** Set under TIKTOK_CONNECT_BUDGET_SCOPE=fleet: the rate and burst are then the fleet's. */
+  budgetStore?: ConnectBudgetStore;
   /**
    * TIKTOK_LEASE_CONSUMER: this pod's key at the signer's lease endpoint,
    * which is what gets it a warm session of its own.
@@ -93,6 +95,7 @@ export function pickSignClients(mode: SignerMode, deps: SignClientDeps): SignCli
           sessionTimeoutMs: deps.sessionTimeoutMs,
           maxWsConnectsPerHour: deps.maxWsConnectsPerHour,
           wsConnectBurst: deps.wsConnectBurst,
+          budgetStore: deps.budgetStore,
           consumer: deps.leaseConsumer
         })
       };

@@ -133,6 +133,17 @@ describe('loadSignConfiguration', () => {
     expect(config.wsConnectBurst).toBe(4);
   });
 
+  it('keeps each pod on its own connect bucket unless the fleet scope is asked for', () => {
+    // The scope changes what the two numbers above mean (per pod, or for
+    // the whole fleet), so it must never switch on a typo.
+    expect(loadSignConfiguration({}).connectBudgetScope).toBe('pod');
+    expect(loadSignConfiguration({ TIKTOK_CONNECT_BUDGET_SCOPE: 'fleet' }).connectBudgetScope).toBe('fleet');
+    expect(loadSignConfiguration({ TIKTOK_CONNECT_BUDGET_SCOPE: ' Fleet ' }).connectBudgetScope).toBe('fleet');
+    for (const other of ['', 'pod', 'shared', 'true']) {
+      expect(loadSignConfiguration({ TIKTOK_CONNECT_BUDGET_SCOPE: other }).connectBudgetScope, other).toBe('pod');
+    }
+  });
+
   it('reads the lease consumer key so the signer assigns this pod its own session', () => {
     // The pod name, from the downward API. Without it every pod leases the
     // same warm session and the fleet shares one session's connect budget
@@ -169,6 +180,7 @@ describe('eulerStillReachableForSignature', () => {
     eulerApiKey: '',
     maxWsConnectsPerHour: 18,
     wsConnectBurst: 12,
+    connectBudgetScope: 'pod',
     leaseConsumer: ''
   };
 
