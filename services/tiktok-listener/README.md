@@ -121,17 +121,26 @@ SIGN_API_KEY=                         # Euler Stream API key; empty means the fr
 TIKTOK_US_RELAY_URL=                  # Cloud Run URL of tiktok-relay; empty disables the fallback
 TIKTOK_US_RELAY_TOKEN=                # Shared secret, sent as X-Relay-Token
 
-# Heartbeat (silent-failure watchdog). Liveness is wire liveness: any frame
-# the connector decodes (e.g. the RoomUserSeq a live-but-quiet stream still
-# pushes) resets the timer, so a low-traffic room is not killed for silence.
-# A connection whose frames never decode (acks only) is treated as deaf and
-# reconnected. The timeout is room liveness, not socket liveness; soften it
-# for launch-day streams rather than disabling monitoring. A room that is
-# still deaf after one reconnect is parked for 10, then 20, then 30 min
-# ("Silent failure streak - parking deaf room") so it cannot spend the pod's
-# pure-node connect budget that every other room shares.
+# Heartbeat (silent-failure watchdog). It keeps two clocks per connection.
+# The wire clock is reset by every frame off the socket, including TikTok's
+# reply to the connector's 10 s heartbeat: it says the socket is alive. The
+# room clock is reset by every frame that decodes: it says the room pushed
+# something. A connection is forced to reconnect when the wire clock passes
+# the timeout (dead socket), or when nothing has decoded on it since it
+# connected (deaf). A room that was heard and then goes quiet is left alone:
+# small rooms routinely go past 90 s without a frame, and every reconnect is
+# a sign against the pod's connect budget. After 5 minutes of room silence on
+# a live socket the listener asks TikTok whether the stream is still live and
+# disconnects only on a definite "offline" ("Stream ended without a close").
+# A room that is still deaf after one reconnect is parked for 10, then 20,
+# then 30 min ("Silent failure streak - parking deaf room") so it cannot
+# spend the pod's pure-node connect budget that every other room shares.
+# Limits: the relay fallback delivers decoded frames only, so there the two
+# clocks are one and a quiet room is still reconnected at the timeout. A
+# connection that goes deaf after it has heard its room, while the stream
+# stays live, is not detected.
 TIKTOK_HEARTBEAT_INTERVAL_MS=30000     # How often to check (default)
-TIKTOK_HEARTBEAT_TIMEOUT_MS=90000      # Silence before a forced reconnect (default)
+TIKTOK_HEARTBEAT_TIMEOUT_MS=90000      # Socket silence before a forced reconnect (default)
 
 # WS connect flap (ADR-0064): TikTok answering the upgrade
 # with HTTP 200 is a transient flap; connect retries immediately up to

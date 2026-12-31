@@ -19,26 +19,49 @@
 /**
  * Heartbeat Monitor
  *
- * Monitors TikTok WebSocket connections for silent failures by tracking
- * the last message received timestamp combined with the library's internal
- * connection state.
+ * Watches each TikTok WebSocket connection with two clocks:
  *
- * Only forces reconnection when BOTH conditions are true:
- * 1. Library reports connection is established (isConnected)
- * 2. No messages received within timeout period (indicating silent failure)
+ * - the wire clock, reset by every frame, including the reply TikTok sends
+ *   to the connector's 10 s heartbeat. It says the socket is alive.
+ * - the room clock, reset by every frame that decodes. It says the room
+ *   pushed something.
  *
- * This prevents unnecessary reconnections that trigger TikTok's anti-bot
- * measures while still catching genuine silent connection failures.
+ * A connection is forced to reconnect only when the library reports it
+ * connected and either the wire clock passes the timeout (dead socket) or
+ * nothing has decoded on it since it connected (deaf). A room that was
+ * heard and then pushes nothing is a quiet room, not a failure: small rooms
+ * routinely go past 90 s without a frame, and each reconnect is a sign
+ * against the pod's connect budget (prod 2026-12-31: 73 such reconnects in
+ * three hours refused every other room). The one thing silence on a live
+ * socket can hide is a stream that ended without a close, so past
+ * ROOM_SILENCE_PROBE_MS the monitor asks whether the stream is still live.
  */
 
 import { Logger } from '../types/logger.js';
 import { TikTokLiveConnection, TikTokLiveConnectionState } from 'tiktok-live-connector';
 import { PrometheusMetrics } from '../metrics/prometheus.js';
 
+/**
+ * How long a heard room may push nothing over a live socket before the
+ * monitor asks whether its stream has ended. The answer costs one live-status
+ * request and no sign, so the only price of a short value is request volume.
+ */
+export const ROOM_SILENCE_PROBE_MS = 5 * 60_000;
+
+/** True = live, false = ended, undefined = the check could not tell. */
+export type StreamLiveProbe = (username: string) => Promise<boolean | undefined>;
+
 interface MonitorState {
   username: string;
   connection: TikTokLiveConnection;
+  /** Last decoded frame: the room pushed something. */
   lastMessageTime: number;
+  /** Last frame of any kind, heartbeat replies included: the socket is alive. */
+  lastWireTime: number;
+  /** A frame has decoded on this connection, so it is not deaf. */
+  heardRoom: boolean;
+  /** Last time a silent room was asked whether its stream is still live. */
+  lastRoomProbe: number;
   monitorInterval?: NodeJS.Timeout;
 }
 
@@ -55,23 +78,27 @@ export class HeartbeatMonitor {
 
   private readonly HEARTBEAT_INTERVAL: number;
   private readonly HEARTBEAT_TIMEOUT: number;
+  private readonly isStillLive?: StreamLiveProbe;
 
   /**
    * @param logger Winston logger instance
    * @param metrics Prometheus metrics instance
    * @param heartbeatIntervalMs How often to check for heartbeat (default: 30s)
    * @param heartbeatTimeoutMs How long to wait before considering connection dead (default: 90s)
+   * @param isStillLive Asked about a room that stays silent on a live socket; without it such a room is never dropped
    */
   constructor(
     logger: Logger,
     metrics: PrometheusMetrics,
     heartbeatIntervalMs: number = 30000,
-    heartbeatTimeoutMs: number = 90000
+    heartbeatTimeoutMs: number = 90000,
+    isStillLive?: StreamLiveProbe
   ) {
     this.logger = logger;
     this.metrics = metrics;
     this.HEARTBEAT_INTERVAL = heartbeatIntervalMs;
     this.HEARTBEAT_TIMEOUT = heartbeatTimeoutMs;
+    this.isStillLive = isStillLive;
 
     this.logger.info('HeartbeatMonitor initialized', {
       check_interval_ms: this.HEARTBEAT_INTERVAL,
@@ -94,7 +121,10 @@ export class HeartbeatMonitor {
     const state: MonitorState = {
       username,
       connection,
-      lastMessageTime: now
+      lastMessageTime: now,
+      lastWireTime: now,
+      heardRoom: false,
+      lastRoomProbe: now
     };
 
     // Start periodic heartbeat check
@@ -116,9 +146,21 @@ export class HeartbeatMonitor {
   }
 
   /**
-   * Record wire liveness: a decodable frame arrived. Fed from the
-   * decodedData hook (any method), not only the five delivery handlers, so
-   * a live-but-quiet stream stays connected on its RoomUserSeq traffic.
+   * Record socket liveness: a frame of any kind arrived. Fed from the
+   * connector's websocketData hook, which also sees TikTok's reply to each
+   * 10 s heartbeat, so a healthy socket is never silent for long however
+   * quiet its room is.
+   */
+  recordWireFrame(username: string): void {
+    const state = this.monitors.get(username);
+    if (state) state.lastWireTime = Date.now();
+  }
+
+  /**
+   * Record room traffic: a decodable frame arrived. Fed from the
+   * decodedData hook (any method), not only the five delivery handlers.
+   * Also counts as socket liveness, which is all the relay fallback has:
+   * its frames are replayed decoded and carry no heartbeat replies.
    * Streak healing stays stricter — it requires a delivered message.
    *
    * @param username TikTok username
@@ -132,6 +174,8 @@ export class HeartbeatMonitor {
 
     const now = Date.now();
     state.lastMessageTime = now;
+    state.lastWireTime = now;
+    state.heardRoom = true;
 
     // Update metrics
     this.metrics.recordHeartbeatMessage(username, now);
@@ -193,8 +237,11 @@ export class HeartbeatMonitor {
 
     const now = Date.now();
     const silenceDuration = now - state.lastMessageTime;
+    const wireSilence = now - state.lastWireTime;
 
-    if (silenceDuration > this.HEARTBEAT_TIMEOUT) {
+    // Dead socket, or a connection that never heard its room at all. A room
+    // that was heard and went quiet on a live socket is neither.
+    if (wireSilence > this.HEARTBEAT_TIMEOUT || (!state.heardRoom && silenceDuration > this.HEARTBEAT_TIMEOUT)) {
       // Check library's internal connection state before forcing reconnection
       let libraryState: TikTokLiveConnectionState;
       try {
@@ -224,6 +271,8 @@ export class HeartbeatMonitor {
         username,
         silence_duration_ms: silenceDuration,
         silence_duration_seconds: Math.round(silenceDuration / 1000),
+        wire_silence_ms: wireSilence,
+        heard_room: state.heardRoom,
         last_message_time: new Date(state.lastMessageTime).toISOString(),
         timeout_threshold_ms: this.HEARTBEAT_TIMEOUT,
         library_state: {
@@ -249,6 +298,9 @@ export class HeartbeatMonitor {
 
       // Stop monitoring (will be restarted when connection re-establishes)
       this.stop(username);
+    } else if (this.isStillLive && now - Math.max(state.lastMessageTime, state.lastRoomProbe) > ROOM_SILENCE_PROBE_MS) {
+      state.lastRoomProbe = now;
+      void this.dropIfStreamEnded(state, this.isStillLive);
     } else {
       this.logger.debug('Heartbeat check passed', {
         username,
@@ -256,6 +308,41 @@ export class HeartbeatMonitor {
         last_message_time: new Date(state.lastMessageTime).toISOString()
       });
     }
+  }
+
+  /**
+   * A heard room has pushed nothing for ROOM_SILENCE_PROBE_MS while its
+   * socket stayed alive. Usually nobody is in the room; rarely the stream
+   * ended and TikTok never closed the socket (5 of 362 forced disconnects in
+   * the week to 2026-12-31), which would hold the connection and one of the
+   * pod's stream slots forever. Only a definite "offline" drops it, and with
+   * no silent-failure streak: an ended stream is not a failed connection.
+   *
+   * ponytail: a connection that goes deaf after hearing its room, while the
+   * stream stays live, is kept. Reconnecting never healed the deaf rooms on
+   * record; if that state shows up, reconnect here once the silence outlasts
+   * a viewer count worth distrusting.
+   */
+  private async dropIfStreamEnded(state: MonitorState, isStillLive: StreamLiveProbe): Promise<void> {
+    const live = await isStillLive(state.username).catch(() => undefined);
+    // The connection may have ended or been replaced while the check ran.
+    if (live !== false || this.monitors.get(state.username) !== state) {
+      return;
+    }
+
+    this.logger.info('Stream ended without a close - disconnecting silent room', {
+      username: state.username,
+      silence_duration_seconds: Math.round((Date.now() - state.lastMessageTime) / 1000)
+    });
+    try {
+      state.connection.disconnect();
+    } catch (error) {
+      this.logger.error('Failed to disconnect ended stream', {
+        username: state.username,
+        error: error instanceof Error ? error.message : String(error)
+      });
+    }
+    this.stop(state.username);
   }
 
   /**

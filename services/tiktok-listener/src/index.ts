@@ -724,7 +724,14 @@ export class TikTokListenerService {
       logger,
       this.metrics,
       TIKTOK_HEARTBEAT_INTERVAL_MS,
-      TIKTOK_HEARTBEAT_TIMEOUT_MS
+      TIKTOK_HEARTBEAT_TIMEOUT_MS,
+      // Asked about a room that stays silent on a live socket. A failed
+      // check (TikTok API error, blocked egress) is "cannot tell", never
+      // "offline": only a definite answer may drop a connection.
+      async (username) => {
+        const status = await this.statusChecker.checkLiveStatus(username);
+        return status.error ? undefined : status.isLive;
+      }
     );
 
     // Initialize message deduplicator
@@ -1627,16 +1634,21 @@ export class TikTokListenerService {
       // question that took a prod investigation to answer the first time.
       emitter.on('decodedData', (method: string) => {
         this.metrics.recordWireMessage(method);
-        // Any decodable frame is wire liveness. A live-but-quiet stream pushes
-        // RoomUserSeq/ControlMessage continuously but may go minutes without a
-        // chat/gift/social/member/envelope message, which would otherwise let
-        // the 90s heartbeat kill a healthy connection and churn the room into
-        // flap exhaustion (prod-measured 2026-09-17: connect → silent → kill
-        // → reconnect every ~2 min on low-traffic rooms). Ack-only frames decode
-        // to nothing and never reach this hook, so the floor stays room
-        // liveness, not socket liveness.
+        // Any decodable frame is room traffic, whatever its method: the
+        // room clock must not wait for a chat/gift/social/member/envelope
+        // message (prod-measured 2026-09-17: connect → silent → kill →
+        // reconnect every ~2 min on low-traffic rooms).
         this.heartbeatMonitor.recordMessage(username);
         this.canaryConsumers.get(username)?.notePrimaryFrame(method);
+      });
+
+      // Every frame off the socket, decodable or not, is socket liveness.
+      // TikTok answers the connector's 10 s heartbeat with an `hb` frame, so
+      // a healthy socket is never silent here, while a quiet room can go
+      // well past the heartbeat timeout between decodable frames (lab
+      // 2026-12-31: an 84 s gap inside four minutes on a small room).
+      emitter.on('websocketData', () => {
+        this.heartbeatMonitor.recordWireFrame(username);
       });
 
       emitter.on('connected', (state: { roomId?: string }) => {
@@ -1668,9 +1680,15 @@ export class TikTokListenerService {
         // configured. Never load-bearing — divergence only logs + counts.
         this.startCanary(username);
       });
-      emitter.on('disconnected', () => {
+      emitter.on('disconnected', (closed?: { code?: number; reason?: string }) => {
         this.stopCanary(username);
-        logger.warn('TikTok stream disconnected', { username });
+        // The close code separates a socket TikTok closed under a live room
+        // (each one costs a reconnect sign) from our own disconnect().
+        logger.warn('TikTok stream disconnected', {
+          username,
+          close_code: closed?.code,
+          close_reason: closed?.reason || undefined
+        });
         const stream = this.activeStreams.get(username);
         if (stream) {
           stream.is_connected = false;
