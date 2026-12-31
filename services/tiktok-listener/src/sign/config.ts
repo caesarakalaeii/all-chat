@@ -57,10 +57,10 @@
  * - `pure-node`  — We lease a warm WS session from the signer (GET /v1/session: a warm classic
  *                  room's wsUrl + cookie jar, cross-room entry per target room) and synthesize
  *                  the initial fetch result in-process. No Euler, no per-room capture. The
- *                  connect budget is a per-pod token bucket (maxWsConnectsPerHour sustained,
- *                  wsConnectBurst back to back). In prod every pod dials on the one session
- *                  the signer keeps warm, whatever TIKTOK_LEASE_CONSUMER asks for, so that
- *                  session sees replicas x the per-pod rate.
+ *                  connect budget is a token bucket (maxWsConnectsPerHour sustained,
+ *                  wsConnectBurst back to back), one per pod or one for the fleet
+ *                  (connectBudgetScope). In prod every pod dials on the one session the
+ *                  signer keeps warm, whatever TIKTOK_LEASE_CONSUMER asks for.
  *                  The premium fallback tier is ON in this mode: promotion
  *                  warms the target-room tab on the signer before attaching the relay
  *                  (sign/warm-target-tab.ts).
@@ -122,20 +122,32 @@ export interface SignConfiguration {
   eulerApiKey: string;
 
   /**
-   * Sustained WS connects this pod may sign per hour, under `pure-node`:
-   * the refill rate of the connect token bucket.
+   * Sustained WS connects signed per hour, under `pure-node`: the refill
+   * rate of the connect token bucket.
    *
    * The signer keeps one warm tab and leases it to every pod, so the one
-   * session carries replicas x this rate. Size it as the fleet rate
-   * divided by the replica count.
+   * session carries the whole fleet's connects. Under the `fleet` scope
+   * this is that session's rate. Under `pod` it is one pod's: size it as
+   * the session's rate divided by the replica count.
    */
   maxWsConnectsPerHour: number;
 
   /**
-   * WS connects this pod may sign back to back after a quiet spell, under
-   * `pure-node`: the capacity of the connect token bucket.
+   * WS connects that may be signed back to back after a quiet spell, under
+   * `pure-node`: the capacity of the connect token bucket. Per pod or for
+   * the fleet, like the rate.
    */
   wsConnectBurst: number;
+
+  /**
+   * Whose bucket the two settings above describe (ADR-0097).
+   *
+   * - `pod`: every pod paces itself. A pod with many rooms going live
+   *   refuses them while its neighbours' tokens go unused.
+   * - `fleet`: one bucket in Redis for all pods. Changing the scope changes
+   *   what the two numbers mean, so set all three together.
+   */
+  connectBudgetScope: 'pod' | 'fleet';
 
   /**
    * Stable key identifying this pod to the signer's lease endpoint, so it is
@@ -197,6 +209,7 @@ export function loadSignConfiguration(env: NodeJS.ProcessEnv = process.env): Sig
     eulerApiKey: (env.SIGN_API_KEY ?? '').trim(),
     maxWsConnectsPerHour: readPositiveInt(env.TIKTOK_MAX_WS_CONNECTS_PER_HOUR, 18),
     wsConnectBurst: readPositiveInt(env.TIKTOK_WS_CONNECT_BURST, 12),
+    connectBudgetScope: (env.TIKTOK_CONNECT_BUDGET_SCOPE ?? '').trim().toLowerCase() === 'fleet' ? 'fleet' : 'pod',
     leaseConsumer: (env.TIKTOK_LEASE_CONSUMER ?? '').trim()
   };
 }

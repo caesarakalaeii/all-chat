@@ -18,7 +18,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { Dispatcher } from 'undici';
-import { PureNodeSigner } from './pure-node.js';
+import { PureNodeSigner, type ConnectBudgetState, type ConnectBudgetStore } from './pure-node.js';
 import { classifySignatureFailure, SignatureFailure, type SignRequest } from './signer.js';
 
 /**
@@ -197,6 +197,9 @@ describe('PureNodeSigner single-flight', () => {
 
     const first = signer.sign(signRequest({ roomId: '1' }));
     const second = signer.sign(signRequest({ roomId: '2' }));
+    // The fetch starts once the budget has answered, which on a fleet-wide
+    // bucket is a Redis round trip later.
+    await vi.waitFor(() => expect(impl).toHaveBeenCalled());
     release!();
     const [a, b] = await Promise.all([first, second]);
     expect(impl).toHaveBeenCalledTimes(1);
@@ -254,13 +257,14 @@ describe('PureNodeSigner classification', () => {
   });
 });
 
-describe('PureNodeSigner WS-connect budget', () => {
-  const refusalOf = (signer: PureNodeSigner, roomId: string) =>
-    signer.sign(signRequest({ roomId })).then(
-      () => undefined,
-      (error: SignatureFailure) => error.retryAfterMs
-    );
+/** How long the budget told a room to wait; undefined when it connected. */
+const refusalOf = (signer: PureNodeSigner, roomId: string) =>
+  signer.sign(signRequest({ roomId })).then(
+    () => undefined,
+    (error: SignatureFailure) => error.retryAfterMs
+  );
 
+describe('PureNodeSigner WS-connect budget', () => {
   it('caps back-to-back connects at the burst with distinct rooms, and pre-signs survive an empty bucket', async () => {
     const { signer, impl } = await leasedSigner();
     // 12 connect signs with DISTINCT roomIds: a per-room-keyed counter
@@ -563,5 +567,106 @@ describe('PureNodeSigner pre-sign tolerance', () => {
     // Warm cache: a second pre-sign must be a pure cache hit — no fetch.
     await signer.sign({ roomId: 'unused', username: 'someone-else', userAgent: 'ws-pin' });
     expect(impl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('PureNodeSigner fleet-wide connect budget', () => {
+  /** The fleet's bucket as the store holds it, without Redis. */
+  function sharedStore(): ConnectBudgetStore {
+    let state: ConnectBudgetState | undefined;
+    return {
+      update: async (apply) => {
+        state = structuredClone(apply(state && structuredClone(state)));
+      }
+    };
+  }
+
+  async function twoPods(over: Partial<ConstructorParameters<typeof PureNodeSigner>[0]> = {}) {
+    const budgetStore = sharedStore();
+    const { signer: podA } = await leasedSigner({ budgetStore, consumer: 'pod-a', ...over });
+    const { signer: podB } = await leasedSigner({ budgetStore, consumer: 'pod-b', ...over });
+    return { podA, podB };
+  }
+
+  it('lets a busy pod spend the tokens an idle pod is not using', async () => {
+    // Prod 2026-12-31, minutes after a rollout: one pod had 10 rooms queued
+    // on its own empty bucket while the other two held 5 unused tokens.
+    const { podA, podB } = await twoPods({ wsConnectBurst: 4 });
+    for (const roomId of ['1', '2', '3', '4']) await podA.sign(signRequest({ roomId }));
+    // One bucket for the session: what pod A took, pod B cannot take again.
+    expect(await refusalOf(podB, '5')).toBeGreaterThan(0);
+  });
+
+  it('serves refused rooms in order, whichever pod they are on', async () => {
+    vi.useFakeTimers();
+    try {
+      const { podA, podB } = await twoPods({ maxWsConnectsPerHour: 6, wsConnectBurst: 1 });
+      const start = Date.now();
+      await podA.sign(signRequest({ roomId: 'x' }));
+      expect(await refusalOf(podA, 'y')).toBe(10 * 60_000);
+      expect(await refusalOf(podB, 'z')).toBe(20 * 60_000);
+
+      // The first token belongs to y: z asking first does not take it.
+      vi.setSystemTime(start + 10 * 60_000);
+      expect(await refusalOf(podB, 'z')).toBe(10 * 60_000);
+      expect(await refusalOf(podA, 'y')).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports only this pod's own waiting rooms", async () => {
+    vi.useFakeTimers();
+    try {
+      const { podA, podB } = await twoPods({ maxWsConnectsPerHour: 6, wsConnectBurst: 1 });
+      const start = Date.now();
+      await podA.sign(signRequest({ roomId: 'x' }));
+      await refusalOf(podA, 'y');
+      vi.setSystemTime(start + 60_000);
+      await refusalOf(podB, 'z');
+      vi.setSystemTime(start + 3 * 60_000);
+      // Pod B has seen y in the fleet's queue; it is still pod A's room.
+      expect(podB.connectBudgetStatus()).toMatchObject({ waitingRooms: 1, oldestWaitMs: 2 * 60_000 });
+      expect(podA.connectBudgetStatus()).toMatchObject({ waitingRooms: 1, oldestWaitMs: 3 * 60_000 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a room its place in the queue when another pod takes it over', async () => {
+    vi.useFakeTimers();
+    try {
+      const { podA, podB } = await twoPods({ maxWsConnectsPerHour: 6, wsConnectBurst: 1 });
+      const start = Date.now();
+      await podA.sign(signRequest({ roomId: 'x' }));
+      await refusalOf(podA, 'y');
+      // y's lease moves to pod B, which dials when the token falls due.
+      vi.setSystemTime(start + 10 * 60_000);
+      expect(await refusalOf(podB, 'y')).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("slows every pod down when TikTok refuses one pod's handshake", async () => {
+    // Every pod dials on the same session: a pod that kept its full rate
+    // would keep the throttle alive for the one that backed off.
+    const { podA, podB } = await twoPods();
+    await podA.noteHandshakeRefused();
+    await podB.sign(signRequest({ roomId: 'a' }));
+    expect(podB.connectBudgetStatus().throttled).toBe(true);
+    expect(await refusalOf(podB, 'b')).toBe(10 * 60_000);
+  });
+
+  it('gives the token back to the fleet when no lease could be fetched', async () => {
+    const budgetStore = sharedStore();
+    const down = vi.fn(async () => {
+      throw new Error('connect ECONNREFUSED');
+    });
+    const podA = new PureNodeSigner({ baseUrl: 'http://signer', wsConnectBurst: 1, budgetStore, fetchImpl: down as never });
+    const { signer: podB } = await leasedSigner({ wsConnectBurst: 1, budgetStore });
+
+    await expect(podA.sign(signRequest({ roomId: 'a' }))).rejects.toThrow(/sign service unreachable/);
+    await expect(podB.sign(signRequest({ roomId: 'b' }))).resolves.toBeDefined();
   });
 });

@@ -92,6 +92,7 @@ import { installSignConfiguration } from './sign/installer.js';
 import { EulerSigner } from './sign/euler.js';
 import { fetchWebshareCredentials } from './sign/webshare.js';
 import { fallbackPromotionAvailable, pickSignClients } from './sign/sign-clients.js';
+import { RedisConnectBudgetStore } from './sign/connect-budget-store.js';
 import type { PureNodeSigner } from './sign/pure-node.js';
 import type { SelfSigner } from './sign/self.js';
 import { pickAvatarUrl, tiktokAvatarUrl } from './avatar.js';
@@ -679,6 +680,8 @@ export class TikTokListenerService {
       selfTimeoutMs: TIKTOK_SIGNER_TIMEOUT_MS,
       maxWsConnectsPerHour: SIGN_CONFIG.maxWsConnectsPerHour,
       wsConnectBurst: SIGN_CONFIG.wsConnectBurst,
+      budgetStore:
+        SIGN_CONFIG.connectBudgetScope === 'fleet' ? new RedisConnectBudgetStore(this.redis, logger) : undefined,
       leaseConsumer: SIGN_CONFIG.leaseConsumer
     });
     this.selfSigner = signClients.selfSigner;
@@ -1792,7 +1795,7 @@ export class TikTokListenerService {
             });
             // TikTok is refusing handshakes on the leased session: slow
             // every room's connects down, not only this room's.
-            this.pureNodeSigner?.noteHandshakeRefused();
+            void this.pureNodeSigner?.noteHandshakeRefused();
             // Premium fallback (phase 3): the primary tier failed its
             // retry budget; a premium room's delivery can switch to the
             // signer relay instead of parking in error backoff.

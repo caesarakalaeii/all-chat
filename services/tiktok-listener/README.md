@@ -108,8 +108,11 @@ TIKTOK_SELF_SIGN_FALLBACK=true        # Under `self`, fall back to Euler when ou
 TIKTOK_SIGNER_URL=                    # tiktok-signer service URL; empty = no self signer
 TIKTOK_SIGNER_AUTH_TOKEN=             # Bearer token if the signer service runs with auth
 TIKTOK_SIGNER_TIMEOUT_MS=180000       # Self-signer HTTP timeout; signer rotates lanes inside one request
-TIKTOK_MAX_WS_CONNECTS_PER_HOUR=18    # pure-node: sustained WS-connect signs per hour, per pod (token-bucket refill)
-TIKTOK_WS_CONNECT_BURST=12            # pure-node: WS-connect signs a pod may make back to back (token-bucket size)
+TIKTOK_MAX_WS_CONNECTS_PER_HOUR=18    # pure-node: sustained WS-connect signs per hour (token-bucket refill)
+TIKTOK_WS_CONNECT_BURST=12            # pure-node: WS-connect signs that may be made back to back (token-bucket size)
+TIKTOK_CONNECT_BUDGET_SCOPE=pod       # pure-node: pod = each pod has its own bucket; fleet = one bucket in Redis for
+                                      # all pods (ADR-0097). The two numbers above are per pod or for the fleet
+                                      # accordingly, so change all three together.
 TIKTOK_LEASE_CONSUMER=                # pure-node: pod name (downward API), sent to the signer's lease endpoint
 TIKTOK_EXTENDED_GIFT_INFO=            # Defaults on only under `self` (see below)
 SIGN_API_KEY=                         # Euler Stream API key; empty means the free tier
@@ -267,7 +270,7 @@ synthesizes the connector's initial fetch result in-process
 `cursor=0` rides the WS query (validated on the wire), and the room's
 chat arrives via the connector's own `im_enter_room`. Two budgets pace
 it: successful lease fetches ≤ 8/hour (10-min cache, single-flight), and
-WS connect signs through a per-pod token bucket that refills at
+WS connect signs through a token bucket that refills at
 `TIKTOK_MAX_WS_CONNECTS_PER_HOUR` (18) and holds at most
 `TIKTOK_WS_CONNECT_BURST` (12). The burst covers the moments TikTok cuts
 every socket at once and each room re-dials; a room the bucket refuses is
@@ -277,16 +280,32 @@ refill rate, a few minutes rather than up to an hour.
 **Every pod dials on the same session.** The signer keeps one warm tab
 and its lease endpoint serves whichever warm room already has one, so
 `TIKTOK_LEASE_CONSUMER` does not give a pod a session of its own in
-practice, and the session carries replicas x the per-pod rate (2 x 18 =
-36/hour sustained in prod). TikTok has never refused a handshake at the
+practice, and that one session carries the whole fleet's connects.
+`TIKTOK_CONNECT_BUDGET_SCOPE` says whose bucket the two settings describe
+([ADR-0097](../../docs/adr/0097-one-tiktok-connect-budget-for-the-fleet.md)):
+
+- `pod` (default): each pod has its own bucket, and the session sees
+  replicas x the rate. Connects do not land evenly: rooms go live in
+  bursts, and a pod whose egress is blocked takes on no new rooms. A busy
+  pod then refuses rooms while its neighbours' tokens go unused.
+- `fleet`: one bucket in Redis (`tiktok:listener:connect-budget`) that
+  every pod draws on, with one queue across pods. The settings are then
+  the session's rate and burst. A pod counts only the rooms it queued
+  itself in `tiktok_connect_budget_waiting_rooms`. A restart no longer
+  refills the bucket. If Redis answers with an error, a pod paces on its
+  own copy of the bucket and logs "Connect budget fleet state
+  unavailable"; until Redis answers again the fleet can exceed the rate.
+
+TikTok has never refused a handshake at the
 rates prod has reached: 28 connects in an hour and 12 in 40 seconds on
 one session, with no refusal in 30 days of logs (2026-11-19). The only
 measurement of a limit is one lab observation of about 15 connect
 attempts in an hour on a session a fetch burst had already flagged
 (2026-09-18). The rate is therefore set from prod, not proven safe, and
 the bucket defends itself: when a room's WS flap retries run out, which
-is TikTok refusing handshakes, the pod drops to 6 connects/hour with no
-burst for an hour (`tiktok_connect_budget_throttled`). The premium **fallback tier is
+is TikTok refusing handshakes, the bucket drops to 6 connects/hour with no
+burst for an hour (`tiktok_connect_budget_throttled`). Under the `fleet`
+scope that slows every pod, not only the one that was refused. The premium **fallback tier is
 ON** in this mode: promotion warms the
 target-room tab on the signer (`POST /v1/sign` viewer path, one capture
 per attempt, premium-gated) before attaching the relay, and the canary

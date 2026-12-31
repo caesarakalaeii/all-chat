@@ -39,8 +39,9 @@
  *    serving its original URL and stamp for hours, so a capturedAt-keyed
  *    window made every lease stale on arrival: every sign, pre-signs
  *    included, re-fetched and burned the 8/h lease budget in ~4 connects.
- *  - WS connects are paced by a per-pod token bucket (takeConnectSlot): a
- *    sustained rate plus a burst. TikTok can throttle a session's WS
+ *  - WS connects are paced by a token bucket (takeConnectSlot): a
+ *    sustained rate plus a burst. With a `budgetStore` the whole fleet
+ *    draws on one bucket; without one each pod has its own. TikTok can throttle a session's WS
  *    surface on connect rate (one lab observation, ~15 attempts in an hour
  *    on a session a fetch burst had already flagged), but prod has never
  *    been refused: one session carried 28 connects in an hour and 12 in 40
@@ -91,10 +92,39 @@ const THROTTLED_CONNECTS_PER_HOUR = 6;
 /** How long one refused handshake keeps the bucket throttled. */
 const HANDSHAKE_REFUSAL_THROTTLE_MS = 3_600_000;
 
-/** A room refused a connect token: when its token is due, and since when it has waited. */
+/** A room refused a connect token: when its token is due, since when it has waited, and on which pod. */
 interface QueuedRoom {
   readyAt: number;
   since: number;
+  pod: string;
+}
+
+/** The connect bucket as pods share it: tokens as of `at`, and the queue in the order its tokens fall due. */
+export interface ConnectBudgetState {
+  tokens: number;
+  at: number;
+  throttledUntil: number;
+  queue: [room: string, queued: QueuedRoom][];
+}
+
+/**
+ * Where the bucket lives when the whole fleet draws on one.
+ *
+ * Every pod dials on the session the signer keeps warm, so that session is
+ * what the budget protects, while connects land on pods unevenly: rooms go
+ * live in bursts, and a pod whose egress TikTok blocks takes on no new
+ * rooms. Replaying the week to 2026-12-31 through three buckets of 12/hour
+ * left 66 connects waiting over 10 minutes, up to 43; through one bucket of
+ * 36/hour, none waited more than 4.
+ */
+export interface ConnectBudgetStore {
+  /**
+   * Run `apply` on the fleet's state and store what it returns, as one
+   * step no other pod can interleave with. `apply` may run more than once;
+   * its last run is the one that counts. It gets `undefined` when there is
+   * no usable state, and then works from the pod's own copy.
+   */
+  update(apply: (shared: ConnectBudgetState | undefined) => ConnectBudgetState): Promise<void>;
 }
 
 /** What the connect budget is doing right now, for the metrics endpoint. */
@@ -119,18 +149,20 @@ export interface PureNodeSignerOptions {
   /** Successful lease fetches per rolling hour (constraint 1). */
   maxLeasesPerHour?: number;
   /**
-   * Sustained WS-connect signs per hour for this pod: the refill rate of
-   * the connect token bucket (TIKTOK_MAX_WS_CONNECTS_PER_HOUR). Every pod
-   * dials on the one session the signer keeps warm, so the session sees
-   * replicas x this rate.
+   * Sustained WS-connect signs per hour: the refill rate of the connect
+   * token bucket (TIKTOK_MAX_WS_CONNECTS_PER_HOUR). The fleet's rate with a
+   * `budgetStore`. Without one it is this pod's, and the session every pod
+   * dials on sees replicas x this rate.
    */
   maxWsConnectsPerHour?: number;
   /**
-   * Connect signs this pod may make back to back after a quiet spell: the
+   * Connect signs that may be made back to back after a quiet spell: the
    * capacity of the token bucket (TIKTOK_WS_CONNECT_BURST). Sized for the
    * moments TikTok cuts every socket at once and each room re-dials.
    */
   wsConnectBurst?: number;
+  /** Makes the bucket the fleet's (TIKTOK_CONNECT_BUDGET_SCOPE=fleet). Without it the bucket is this pod's. */
+  budgetStore?: ConnectBudgetStore;
   /**
    * Stable key identifying this pod to the signer's lease endpoint, so it
    * is assigned its own warm session instead of sharing the fleet's first
@@ -162,16 +194,19 @@ export class PureNodeSigner implements WebcastSigner {
   private readonly maxWsConnectsPerHour: number;
   private readonly wsConnectBurst: number;
   private readonly consumer: string;
+  private readonly budgetStore: ConnectBudgetStore | undefined;
   private readonly fetchImpl: typeof undiciRequest;
 
   private lease: CachedLease | undefined;
   private inFlight: Promise<void> | undefined;
   private readonly leaseFetchHours: number[] = [];
+  // The bucket. With a budgetStore these four are this pod's copy of the
+  // fleet's state, as of its last connect.
   /** Connect tokens in the bucket, as of connectTokensAt. Starts full. */
   private connectTokens: number;
   private connectTokensAt = Date.now();
   /** Rooms refused a connect token, in the order their tokens fall due. */
-  private readonly connectQueue = new Map<string, QueuedRoom>();
+  private connectQueue = new Map<string, QueuedRoom>();
   /** Until when a refused handshake keeps the bucket throttled. */
   private throttledUntil = 0;
 
@@ -187,6 +222,7 @@ export class PureNodeSigner implements WebcastSigner {
     this.wsConnectBurst = options.wsConnectBurst ?? 12;
     this.connectTokens = this.wsConnectBurst;
     this.consumer = options.consumer ?? '';
+    this.budgetStore = options.budgetStore;
     this.fetchImpl = options.fetchImpl ?? undiciRequest;
   }
 
@@ -195,18 +231,55 @@ export class PureNodeSigner implements WebcastSigner {
     // (index.ts): it rides the cached lease and must survive an exhausted
     // connect budget — it is not a WS dial.
     const isPreSign = request.userAgent === 'ws-pin';
-    const now = Date.now();
-    if (!isPreSign) this.takeConnectSlot(request.roomId, now);
+    if (!isPreSign) await this.onBudget(() => this.takeConnectSlot(request.roomId, Date.now()));
 
     try {
       const lease = await this.currentLease();
       return this.synthesize(request, lease);
     } catch (error) {
-      // The token is taken before the await so concurrent signs cannot
-      // all pass the check; returned here because nothing was dialled.
-      if (!isPreSign) this.connectTokens += 1;
+      // The token is taken before the lease is awaited so concurrent signs
+      // cannot all pass the check; returned here because nothing was dialled.
+      if (!isPreSign) {
+        await this.onBudget(() => {
+          this.connectTokens += 1;
+        });
+      }
       throw error;
     }
+  }
+
+  /**
+   * Run one bucket operation. On a pod's own bucket that is the operation
+   * and nothing else, synchronously. On the fleet's bucket the operation
+   * runs on the fleet's state and what it leaves is stored, refusals
+   * included: a refused room's place in the queue is state too.
+   */
+  private async onBudget<T>(operation: () => T): Promise<T> {
+    if (!this.budgetStore) return operation();
+    let outcome: () => T = operation;
+    await this.budgetStore.update((shared) => {
+      if (shared) {
+        this.connectTokens = shared.tokens;
+        this.connectTokensAt = shared.at;
+        this.throttledUntil = shared.throttledUntil;
+        this.connectQueue = new Map(shared.queue);
+      }
+      try {
+        const value = operation();
+        outcome = () => value;
+      } catch (error) {
+        outcome = () => {
+          throw error;
+        };
+      }
+      return {
+        tokens: this.connectTokens,
+        at: this.connectTokensAt,
+        throttledUntil: this.throttledUntil,
+        queue: [...this.connectQueue]
+      };
+    });
+    return outcome();
   }
 
   /**
@@ -252,7 +325,7 @@ export class PureNodeSigner implements WebcastSigner {
       const missing = this.connectQueue.size + 1 - this.connectTokens;
       readyAt = now + Math.ceil(missing / this.connectRatePerMs(now) - 1e-6);
     }
-    this.connectQueue.set(roomId, { readyAt, since: mine?.since ?? now });
+    this.connectQueue.set(roomId, { readyAt, since: mine?.since ?? now, pod: this.consumer });
     throw this.connectRefusal(readyAt - now);
   }
 
@@ -292,23 +365,28 @@ export class PureNodeSigner implements WebcastSigner {
    * a pod that kept dialling at full rate into a throttled session would
    * only extend the throttle.
    */
-  noteHandshakeRefused(now: number = Date.now()): void {
-    this.refillConnectTokens(now);
-    this.throttledUntil = now + HANDSHAKE_REFUSAL_THROTTLE_MS;
-    this.connectTokens = Math.min(this.connectTokens, 1);
+  noteHandshakeRefused(now: number = Date.now()): Promise<void> {
+    return this.onBudget(() => {
+      this.refillConnectTokens(now);
+      this.throttledUntil = now + HANDSHAKE_REFUSAL_THROTTLE_MS;
+      this.connectTokens = Math.min(this.connectTokens, 1);
+    });
   }
 
   /**
    * Rooms waiting on the connect budget, for the metrics endpoint.
    *
    * A room that was refused and then went offline, or was claimed by
-   * another pod, still counts until its held token lapses.
+   * another pod, still counts until its held token lapses. On the fleet's
+   * bucket a pod counts the rooms it queued itself, so one waiting room
+   * does not show up on every pod, and `throttled` is as of this pod's
+   * last connect.
    */
   connectBudgetStatus(now: number = Date.now()): ConnectBudgetStatus {
     let waitingRooms = 0;
     let oldestWaitMs = 0;
     for (const queued of this.connectQueue.values()) {
-      if (queued.readyAt < now - CONNECT_QUEUE_HOLD_MS) continue;
+      if (queued.pod !== this.consumer || queued.readyAt < now - CONNECT_QUEUE_HOLD_MS) continue;
       waitingRooms++;
       oldestWaitMs = Math.max(oldestWaitMs, now - queued.since);
     }

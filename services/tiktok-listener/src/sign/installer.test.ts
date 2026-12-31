@@ -93,6 +93,7 @@ const baseConfig: SignConfiguration = {
   eulerApiKey: '',
   maxWsConnectsPerHour: 18,
   wsConnectBurst: 12,
+  connectBudgetScope: 'pod',
   leaseConsumer: ''
 };
 

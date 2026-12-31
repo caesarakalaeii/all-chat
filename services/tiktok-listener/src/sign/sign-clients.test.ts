@@ -88,6 +88,18 @@ describe('pickSignClients', () => {
     await expect(connect('c')).rejects.toThrow(/WS connect budget exhausted/);
   });
 
+  it('gives the PureNodeSigner the fleet budget store, so every pod draws on one bucket', async () => {
+    // Asserted through the store being asked: dropping it on the way to the
+    // signer silently puts every pod back on a bucket of its own, each at
+    // the rate meant for the whole fleet.
+    const budgetStore = { update: vi.fn(async (apply: (shared: undefined) => unknown) => void apply(undefined)) };
+    const { pureNodeSigner } = pickSignClients('pure-node', { ...URL_DEPS, budgetStore });
+
+    await pureNodeSigner!.sign({ roomId: 'a', username: 'someone', userAgent: 'test-ua' });
+
+    expect(budgetStore.update).toHaveBeenCalledTimes(1);
+  });
+
   it('gives the PureNodeSigner the configured lease consumer key', async () => {
     // The consumer key is the whole mechanism: without it the signer
     // serves every pod the first servable warm room, so the fleet funnels
