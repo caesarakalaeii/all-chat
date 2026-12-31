@@ -1245,21 +1245,13 @@ export class TikTokListenerService {
       // pod would re-acquire everything it just shed, from the poll path or
       // from a Pub/Sub demand republish.
       if (this.leadershipCoordinator) {
-        // Rank release candidates by wire freshness so a rebalance sheds
-        // idle rooms first: a moved hot room pays a full re-handshake (and
-        // flap exposure) on the receiving pod for nothing.
-        const freshness = new Map(
-          this.heartbeatMonitor
-            .getStats()
-            .usernames.map((u) => [u.username, u.last_message_seconds_ago] as const)
-        );
         const egressBlocked = this.statusChecker.isEgressBlocked();
         this.metrics.setEgressBlocked(egressBlocked);
         const peers = await this.exchangeFleetState(egressBlocked);
         const released = await this.leadershipCoordinator.rebalance(
           demanded.size,
           TIKTOK_MAX_STREAMS_PER_POD,
-          (username) => freshness.get(username),
+          (username) => this.secondsSinceLastMessage(username),
           // A blocked pod counts everyone; the others leave the blocked out.
           egressBlocked ? 0 : peers.filter((peer) => peer.blocked).length
         );
@@ -1291,6 +1283,23 @@ export class TikTokListenerService {
     } catch (err) {
       logger.error('Demand fallback poll error', { error: String(err) });
     }
+  }
+
+  /**
+   * How fresh a leased room is to the rebalancer, which sheds the stalest
+   * first: a moved hot room pays a full re-handshake (and flap exposure) on
+   * the receiving pod for nothing. Undefined is a room this pod has not
+   * connected, the first to go.
+   *
+   * Read when the rebalancer ranks, not when the poll starts: the poll
+   * awaits Redis and source-manager in between, and a snapshot from before
+   * those made rooms that connected meanwhile look never-connected (prod
+   * 2027-01-01: 9 of 17 just-connected rooms shed, each a second connect).
+   * A room mid-handshake has already spent its connect token.
+   */
+  private secondsSinceLastMessage(username: string): number | undefined {
+    if (this.connectingStreams.has(username)) return 0;
+    return this.heartbeatMonitor.secondsSinceLastMessage(username);
   }
 
   /** Publish this pod's lease state and read its peers'; none when Redis fails. */

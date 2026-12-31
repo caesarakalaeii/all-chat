@@ -269,6 +269,18 @@ describe('HeartbeatMonitor silent-failure recovery', () => {
     expect(connection.disconnect).toHaveBeenCalledTimes(1);
     expect(monitor.getSilentFailureStreak('lejoe_tiktok')).toBe(1);
   });
+
+  it('says how long ago a connected room last pushed a frame, and nothing for a room it does not watch', () => {
+    const monitor = new HeartbeatMonitor(fakeLogger(), fakeMetrics(), INTERVAL_MS, TIMEOUT_MS);
+    monitor.start('lejoe_tiktok', fakeConnection({ isConnected: true }) as never);
+    // A room counts from its connect, before it has pushed anything.
+    expect(monitor.secondsSinceLastMessage('lejoe_tiktok')).toBe(0);
+    vi.advanceTimersByTime(20_000);
+    expect(monitor.secondsSinceLastMessage('lejoe_tiktok')).toBe(20);
+    monitor.recordMessage('lejoe_tiktok');
+    expect(monitor.secondsSinceLastMessage('lejoe_tiktok')).toBe(0);
+    expect(monitor.secondsSinceLastMessage('never_connected')).toBeUndefined();
+  });
 });
 
 describe('HeartbeatMonitor room silence on a live socket', () => {

@@ -119,13 +119,21 @@ export function planHandoff(selfBlocked: boolean, peers: FleetPeer[], releasable
   return { release: releasable.slice(0, headroom), claimNew: false };
 }
 
-const KEY_PREFIX = 'tiktok:listener:fleet:';
+const KEY = 'tiktok:listener:fleet';
 /** Outlives two 25s demand polls, so one missed publish does not drop a pod. */
-const ENTRY_TTL_SECONDS = 60;
+const ENTRY_TTL_MS = 60_000;
 
 /**
- * Each pod's FleetPeer in Redis, keyed by its pod name. A pod that stops
- * publishing (crash, shutdown, rollout) ages out with the TTL.
+ * Each pod's FleetPeer as a field of one Redis hash, keyed by its pod name
+ * and stamped with when it was published. A pod that stops publishing
+ * (crash, shutdown, rollout) is left out once its entry is older than
+ * ENTRY_TTL_MS, and the next pod to read the hash removes it.
+ *
+ * One hash, not a key per pod: finding per-pod keys took a SCAN of the
+ * whole keyspace on every demand poll, 2,600 round trips through 259,000
+ * keys (prod 2027-01-01). Each poll then registered the pod as a peer and
+ * ranked its leases at least 46 s late, and a rebalance shed rooms that had
+ * connected since the poll began.
  */
 export class FleetRegistry {
   constructor(
@@ -134,30 +142,31 @@ export class FleetRegistry {
   ) {}
 
   /** Publish this pod's state and return every other live pod's. */
-  async exchange(self: FleetPeer): Promise<FleetPeer[]> {
-    await this.redis.set(KEY_PREFIX + this.selfID, JSON.stringify(self), { EX: ENTRY_TTL_SECONDS });
-    const keys: string[] = [];
-    for await (const key of this.redis.scanIterator({ MATCH: `${KEY_PREFIX}*`, COUNT: 100 })) {
-      if (key !== KEY_PREFIX + this.selfID) keys.push(key);
-    }
-    if (keys.length === 0) return [];
-    const values = await this.redis.mGet(keys);
+  async exchange(self: FleetPeer, now: number = Date.now()): Promise<FleetPeer[]> {
+    await this.redis.hSet(KEY, this.selfID, JSON.stringify({ ...self, at: now }));
     const peers: FleetPeer[] = [];
-    for (const value of values) {
-      if (value === null) continue;
+    const gone: string[] = [];
+    for (const [pod, value] of Object.entries(await this.redis.hGetAll(KEY))) {
+      if (pod === this.selfID) continue;
       let parsed: unknown;
       try {
         parsed = JSON.parse(value);
       } catch {
-        continue; // one unreadable entry must not cost the demand poll
+        parsed = undefined; // one unreadable entry must not cost the demand poll
       }
-      if (isFleetPeer(parsed)) peers.push(parsed);
+      if (isFleetPeer(parsed) && now - parsed.at <= ENTRY_TTL_MS) {
+        peers.push({ leases: parsed.leases, cap: parsed.cap, blocked: parsed.blocked });
+      } else {
+        gone.push(pod);
+      }
     }
+    if (gone.length > 0) await this.redis.hDel(KEY, gone);
     return peers;
   }
 }
 
-function isFleetPeer(value: unknown): value is FleetPeer {
+function isFleetPeer(value: unknown): value is FleetPeer & { at: number } {
+
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -166,6 +175,8 @@ function isFleetPeer(value: unknown): value is FleetPeer {
     'cap' in value &&
     typeof value.cap === 'number' &&
     'blocked' in value &&
-    typeof value.blocked === 'boolean'
+    typeof value.blocked === 'boolean' &&
+    'at' in value &&
+    typeof value.at === 'number'
   );
 }

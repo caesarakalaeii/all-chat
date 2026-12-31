@@ -37,6 +37,7 @@ vi.mock('redis', () => {
     on: vi.fn(() => undefined),
     isReady: true,
     xAdd: vi.fn(async () => undefined),
+    publish: vi.fn(async () => 0),
     duplicate: vi.fn(() => client),
     quit: vi.fn(async () => undefined)
   };
@@ -138,6 +139,52 @@ describe('connectToStream guard wiring', () => {
     onFrame![1]();
 
     expect(recordWireFrame).toHaveBeenCalledWith('fresh_room');
+  });
+});
+
+describe('rebalance ranking wiring', () => {
+  it('ranks a room by its state when the rebalancer asks, not by its state when the poll began', async () => {
+    // Prod 2027-01-01: the first pod of a rollout connected 17 rooms, and
+    // its next rebalance shed 9 of them seconds later as "never connected".
+    // The ranking read a snapshot taken before the poll's slow awaits.
+    const h = await buildListenerService();
+    h.service['demandedUsernames'].add('fresh_room');
+    h.service['sourceManagerClient'] = {
+      getDemand: vi.fn(async () => [
+        { source_id: 's1', channel_id: 'fresh_room', platform: 'tiktok', overlay_id: 'overlay-1' }
+      ])
+    } as never;
+    // The room connects while the poll is still exchanging fleet state.
+    h.service['fleetRegistry'] = {
+      exchange: vi.fn(async () => {
+        await h.service.connectToStream('fresh_room', 'overlay-1');
+        const connection = h.service['activeStreams'].get('fresh_room')!.connection as unknown as {
+          on: { mock: { calls: [string, (state: object) => void][] } };
+        };
+        connection.on.mock.calls.find(([event]) => event === 'connected')![1]({ roomId: '1' });
+        return [];
+      })
+    } as never;
+    let ranked: number | undefined;
+    Object.assign(h.leader, {
+      getLeaseCount: () => 1,
+      rebalance: vi.fn(async (_total: number, _cap: number, secondsSinceLastMessage: (room: string) => number | undefined) => {
+        ranked = secondsSinceLastMessage('fresh_room');
+        return [];
+      })
+    });
+
+    await h.service['pollDemandFallback']();
+
+    expect(h.service['activeStreams'].has('fresh_room')).toBe(true);
+    expect(ranked).toBeTypeOf('number');
+  });
+
+  it('ranks a room that is mid-handshake as fresh: its connect token is already spent', async () => {
+    const h = await buildListenerService();
+    h.service['connectingStreams'].add('dialling_room');
+    expect(h.service['secondsSinceLastMessage']('dialling_room')).toBe(0);
+    expect(h.service['secondsSinceLastMessage']('offline_room')).toBeUndefined();
   });
 });
 

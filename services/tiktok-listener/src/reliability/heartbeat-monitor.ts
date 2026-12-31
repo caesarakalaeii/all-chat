@@ -346,6 +346,17 @@ export class HeartbeatMonitor {
   }
 
   /**
+   * Seconds since this room last pushed a frame, counted from its connect
+   * until it has; undefined when the room is not connected here. Read live:
+   * the rebalancer ranks leases with it, and a room that connected a moment
+   * ago must not look like one that never did.
+   */
+  secondsSinceLastMessage(username: string): number | undefined {
+    const state = this.monitors.get(username);
+    return state && Math.round((Date.now() - state.lastMessageTime) / 1000);
+  }
+
+  /**
    * How many silent-failure disconnects in a row this username has had without
    * a delivered message in between. 0 = last connection was healthy.
    */
