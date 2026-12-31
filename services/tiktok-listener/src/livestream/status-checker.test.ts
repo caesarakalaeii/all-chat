@@ -105,7 +105,7 @@ describe('TikTokStatusChecker US relay fallback', () => {
 describe('TikTokStatusChecker egress block detection', () => {
   const logger = () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() });
 
-  it('reports the egress blocked after consecutive all-403 checks, and clears on an answer', async () => {
+  it('reports the egress blocked after consecutive all-403 checks, and still blocked on the first answer', async () => {
     const answering = euLookups.routeErrors;
     // As the caesar3 pod logged them on 2026-12-15.
     euLookups.routeErrors = [
@@ -121,7 +121,7 @@ describe('TikTokStatusChecker egress block detection', () => {
 
       euLookups.routeErrors = answering;
       await checker.checkLiveStatus('room_f');
-      expect(checker.isEgressBlocked()).toBe(false);
+      expect(checker.isEgressBlocked()).toBe(true);
     } finally {
       euLookups.routeErrors = answering;
     }
