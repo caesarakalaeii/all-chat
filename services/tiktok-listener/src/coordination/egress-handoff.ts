@@ -51,19 +51,37 @@ export function classifyStatusFailure(routeErrors: string[]): EgressOutcome {
 export const BLOCKED_AFTER_CONSECUTIVE = 5;
 
 /**
- * Tracks consecutive blocked checks. Any other outcome clears the streak:
- * one check that reached TikTok means the block, or this stretch of it, is
- * over, and a pod that wrongly keeps its rooms is the status quo, not a loss.
+ * How long a block outlasts its last all-routes-blocked check. Two of the
+ * blocked pod's 5-minute probes, so a block ends on a clean stretch and not
+ * on one lucky answer.
+ */
+export const BLOCK_HOLD_MS = 10 * 60_000;
+
+/**
+ * Whether TikTok blocks this pod's egress. A block starts after
+ * BLOCKED_AFTER_CONSECUTIVE blocked checks in a row and lasts until no
+ * check has been blocked for BLOCK_HOLD_MS.
+ *
+ * A block is rarely total: the caesar3 pod got an answer every few checks
+ * for hours (week to 2026-12-31: 1,216 blocks, half of them over within a
+ * minute). Ending the block on the first answer flipped the fleet's peer
+ * count each time, so the healthy pods took the offline rooms, shed them
+ * again a minute later and took them back, a few hundred lease handovers an
+ * hour.
  */
 export class EgressBlockTracker {
   private consecutive = 0;
+  private blockedUntil = 0;
 
-  record(outcome: EgressOutcome): void {
+  record(outcome: EgressOutcome, now: number = Date.now()): void {
     this.consecutive = outcome === 'blocked' ? this.consecutive + 1 : 0;
+    if (this.consecutive >= BLOCKED_AFTER_CONSECUTIVE || (outcome === 'blocked' && this.isBlocked(now))) {
+      this.blockedUntil = now + BLOCK_HOLD_MS;
+    }
   }
 
-  isBlocked(): boolean {
-    return this.consecutive >= BLOCKED_AFTER_CONSECUTIVE;
+  isBlocked(now: number = Date.now()): boolean {
+    return now < this.blockedUntil;
   }
 }
 

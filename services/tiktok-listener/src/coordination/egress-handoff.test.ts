@@ -19,6 +19,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RedisClientType } from 'redis';
 import {
+  BLOCK_HOLD_MS,
   BLOCKED_AFTER_CONSECUTIVE,
   classifyStatusFailure,
   EgressBlockTracker,
@@ -44,20 +45,48 @@ describe('classifyStatusFailure', () => {
 });
 
 describe('EgressBlockTracker', () => {
-  it('blocks after consecutive blocked checks and clears on any other outcome', () => {
+  const enterBlock = (tracker: EgressBlockTracker, now: number) => {
+    for (let i = 0; i < BLOCKED_AFTER_CONSECUTIVE; i++) tracker.record('blocked', now);
+  };
+
+  it('blocks only after consecutive blocked checks', () => {
     const tracker = new EgressBlockTracker();
-    for (let i = 0; i < BLOCKED_AFTER_CONSECUTIVE - 1; i++) tracker.record('blocked');
-    expect(tracker.isBlocked()).toBe(false);
-    tracker.record('blocked');
-    expect(tracker.isBlocked()).toBe(true);
-    tracker.record('other');
-    expect(tracker.isBlocked()).toBe(false);
+    for (let i = 0; i < BLOCKED_AFTER_CONSECUTIVE - 1; i++) tracker.record('blocked', 0);
+    expect(tracker.isBlocked(0)).toBe(false);
+    tracker.record('blocked', 0);
+    expect(tracker.isBlocked(0)).toBe(true);
   });
 
   it('does not block on 403s interleaved with answers', () => {
     const tracker = new EgressBlockTracker();
-    for (let i = 0; i < 3 * BLOCKED_AFTER_CONSECUTIVE; i++) tracker.record(i % 2 === 0 ? 'blocked' : 'ok');
-    expect(tracker.isBlocked()).toBe(false);
+    for (let i = 0; i < 3 * BLOCKED_AFTER_CONSECUTIVE; i++) tracker.record(i % 2 === 0 ? 'blocked' : 'ok', 0);
+    expect(tracker.isBlocked(0)).toBe(false);
+  });
+
+  it('stays blocked through checks that reach TikTok in between blocked ones', () => {
+    const tracker = new EgressBlockTracker();
+    enterBlock(tracker, 0);
+    // The caesar3 pattern: an answer, then a 403, never five 403s in a row.
+    for (let minute = 1; minute <= 60; minute++) {
+      tracker.record(minute % 2 === 0 ? 'blocked' : 'ok', minute * 60_000);
+      expect(tracker.isBlocked(minute * 60_000)).toBe(true);
+    }
+  });
+
+  it('clears once no check has been blocked for the hold period', () => {
+    const tracker = new EgressBlockTracker();
+    enterBlock(tracker, 0);
+    tracker.record('ok', BLOCK_HOLD_MS - 1);
+    expect(tracker.isBlocked(BLOCK_HOLD_MS - 1)).toBe(true);
+    expect(tracker.isBlocked(BLOCK_HOLD_MS)).toBe(false);
+  });
+
+  it('needs the full streak again after it cleared', () => {
+    const tracker = new EgressBlockTracker();
+    enterBlock(tracker, 0);
+    tracker.record('ok', BLOCK_HOLD_MS);
+    tracker.record('blocked', BLOCK_HOLD_MS + 1);
+    expect(tracker.isBlocked(BLOCK_HOLD_MS + 1)).toBe(false);
   });
 });
 

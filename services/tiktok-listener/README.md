@@ -206,8 +206,11 @@ demand poll every pod publishes its lease count, cap and blocked flag to Redis
 capacity of healthy peers (`tiktok_egress_handoff_rooms_total`), keeps its connected rooms, and
 claims nothing new while a healthy peer still has room. With no healthy peer or no free capacity it
 keeps everything, as before. Healthy pods leave blocked peers out of their fair share so they keep
-what they absorbed. A probe check every 5 minutes, or any check that reaches TikTok, clears the
-block. Code: `src/coordination/egress-handoff.ts`.
+what they absorbed. The block lasts until no check has been blocked for 10 minutes: a blocked pod
+still gets an answer every few checks, and ending the block on the first one moved the offline rooms
+back and forth between pods every few minutes. A blocked pod that gave all its offline rooms away
+probes the routes every 5 minutes, so it notices when TikTok answers again. Code:
+`src/coordination/egress-handoff.ts`.
 
 ### WebSocket signing
 
