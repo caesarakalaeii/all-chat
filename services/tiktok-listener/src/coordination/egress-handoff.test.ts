@@ -124,43 +124,66 @@ describe('planHandoff', () => {
 });
 
 describe('FleetRegistry', () => {
-  function fakeRedis(entries: Record<string, string>) {
-    const writes: Array<{ key: string; value: string; ttl: number | undefined }> = [];
+  const NOW = 1_800_000_000_000;
+  const entry = (peer: object, ageMs = 0) => JSON.stringify({ ...peer, at: NOW - ageMs });
+
+  /** One Redis hash. There is no SCAN here: asking for the keyspace throws. */
+  function fakeRedis(fields: Record<string, string>) {
+    const commands: string[] = [];
     const redis = {
-      async set(key: string, value: string, options?: { EX?: number }) {
-        writes.push({ key, value, ttl: options?.EX });
-        entries[key] = value;
-        return 'OK';
+      async hSet(key: string, field: string, value: string) {
+        commands.push(`hSet ${key}`);
+        fields[field] = value;
+        return 1;
       },
-      async *scanIterator() {
-        yield* Object.keys(entries);
+      async hGetAll(key: string) {
+        commands.push(`hGetAll ${key}`);
+        return { ...fields };
       },
-      async mGet(keys: string[]) {
-        return keys.map((key) => entries[key] ?? null);
+      async hDel(key: string, gone: string[]) {
+        commands.push(`hDel ${key}`);
+        for (const field of gone) delete fields[field];
+        return gone.length;
       }
     };
-    return { redis: redis as unknown as RedisClientType, writes };
+    return { redis: redis as unknown as RedisClientType, fields, commands };
   }
 
-  it('publishes its own state with a TTL and returns only the other pods', async () => {
-    const { redis, writes } = fakeRedis({
-      'tiktok:listener:fleet:peer': JSON.stringify({ leases: 40, cap: 40, blocked: false })
-    });
-    const peers = await new FleetRegistry(redis, 'self').exchange({ leases: 12, cap: 40, blocked: true });
-    expect(writes).toEqual([
-      { key: 'tiktok:listener:fleet:self', value: JSON.stringify({ leases: 12, cap: 40, blocked: true }), ttl: 60 }
-    ]);
+  it('publishes its own state and returns only the other pods', async () => {
+    const { redis, fields } = fakeRedis({ peer: entry({ leases: 40, cap: 40, blocked: false }) });
+    const peers = await new FleetRegistry(redis, 'self').exchange({ leases: 12, cap: 40, blocked: true }, NOW);
+    expect(JSON.parse(fields.self!)).toEqual({ leases: 12, cap: 40, blocked: true, at: NOW });
     expect(peers).toEqual([{ leases: 40, cap: 40, blocked: false }]);
   });
 
-  it('skips unreadable entries instead of failing the exchange', async () => {
-    const { redis } = fakeRedis({
-      'tiktok:listener:fleet:garbled': '{not json',
-      'tiktok:listener:fleet:old-shape': JSON.stringify({ leases: '3' }),
-      'tiktok:listener:fleet:peer': JSON.stringify({ leases: 1, cap: 40, blocked: false })
+  it('costs two commands on one key, however many keys Redis holds', async () => {
+    // It used to SCAN for one key per pod: 2,600 round trips through a
+    // keyspace of 259,000 keys on every demand poll, which made each poll
+    // tens of seconds late (prod 2027-01-01).
+    const { redis, commands } = fakeRedis({ peer: entry({ leases: 1, cap: 40, blocked: false }) });
+    await new FleetRegistry(redis, 'self').exchange({ leases: 0, cap: 40, blocked: false }, NOW);
+    expect(commands).toEqual(['hSet tiktok:listener:fleet', 'hGetAll tiktok:listener:fleet']);
+  });
+
+  it('leaves out and forgets a pod that stopped publishing', async () => {
+    const { redis, fields } = fakeRedis({
+      'rolled-out': entry({ leases: 40, cap: 40, blocked: false }, 61_000),
+      'missed-one-poll': entry({ leases: 7, cap: 40, blocked: false }, 50_000)
     });
-    expect(await new FleetRegistry(redis, 'self').exchange({ leases: 0, cap: 40, blocked: false })).toEqual([
+    const peers = await new FleetRegistry(redis, 'self').exchange({ leases: 0, cap: 40, blocked: false }, NOW);
+    expect(peers).toEqual([{ leases: 7, cap: 40, blocked: false }]);
+    expect(Object.keys(fields).sort()).toEqual(['missed-one-poll', 'self']);
+  });
+
+  it('skips unreadable entries instead of failing the exchange', async () => {
+    const { redis, fields } = fakeRedis({
+      garbled: '{not json',
+      'old-shape': JSON.stringify({ leases: '3' }),
+      peer: entry({ leases: 1, cap: 40, blocked: false })
+    });
+    expect(await new FleetRegistry(redis, 'self').exchange({ leases: 0, cap: 40, blocked: false }, NOW)).toEqual([
       { leases: 1, cap: 40, blocked: false }
     ]);
+    expect(Object.keys(fields).sort()).toEqual(['peer', 'self']);
   });
 });
