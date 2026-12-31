@@ -33,7 +33,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HeartbeatMonitor } from './heartbeat-monitor.js';
+import { HeartbeatMonitor, ROOM_SILENCE_PROBE_MS } from './heartbeat-monitor.js';
 import type { Logger } from '../types/logger.js';
 import type { PrometheusMetrics } from '../metrics/prometheus.js';
 
@@ -216,20 +216,121 @@ describe('HeartbeatMonitor silent-failure recovery', () => {
     expect(monitor.getSilentFailureStreak('lejoe_tiktok')).toBe(0);
   });
 
-  it('still kills a connection whose only frames are undecodable acks', () => {
+  it('still kills a connection that never decodes a frame while heartbeat replies flow', () => {
     const logger = fakeLogger();
     const metrics = fakeMetrics();
     const monitor = new HeartbeatMonitor(logger, metrics, INTERVAL_MS, TIMEOUT_MS);
     const connection = fakeConnection({ isConnected: true });
 
     monitor.start('lejoe_tiktok', connection as never);
-    // Ack/keepalive frames decode to no message, so decodedData never fires
-    // and recordMessage stays silent — the socket is up but the room is
-    // pushing nothing decodable, which is the deaf state the timeout exists
-    // to catch.
-    vi.advanceTimersByTime(2 * (TIMEOUT_MS + INTERVAL_MS));
+    // The socket answers every heartbeat, but not even the frames TikTok
+    // pushes on entering a room arrive: the deaf state (prod 2026-10-27).
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(INTERVAL_MS);
+      monitor.recordWireFrame('lejoe_tiktok');
+    }
 
     expect(connection.disconnect).toHaveBeenCalledTimes(1);
     expect(metrics.recordHeartbeatTimeout).toHaveBeenCalledWith('lejoe_tiktok');
+  });
+
+  it('keeps a quiet room connected while the socket still answers heartbeats', () => {
+    const logger = fakeLogger();
+    const metrics = fakeMetrics();
+    const monitor = new HeartbeatMonitor(logger, metrics, INTERVAL_MS, TIMEOUT_MS);
+    const connection = fakeConnection({ isConnected: true });
+
+    monitor.start('lejoe_tiktok', connection as never);
+    monitor.recordMessage('lejoe_tiktok');
+    // Nobody chats, joins or likes for four minutes (prod 2026-12-31: gaps
+    // past 90 s are ordinary in a small room), yet TikTok answers the
+    // connector's heartbeat every 10 s.
+    for (let i = 0; i < 8; i++) {
+      vi.advanceTimersByTime(INTERVAL_MS);
+      monitor.recordWireFrame('lejoe_tiktok');
+    }
+
+    expect(connection.disconnect).not.toHaveBeenCalled();
+    expect(metrics.recordHeartbeatTimeout).not.toHaveBeenCalled();
+    expect(monitor.getSilentFailureStreak('lejoe_tiktok')).toBe(0);
+  });
+
+  it('kills a connection that heard its room and then lost the socket', () => {
+    const logger = fakeLogger();
+    const metrics = fakeMetrics();
+    const monitor = new HeartbeatMonitor(logger, metrics, INTERVAL_MS, TIMEOUT_MS);
+    const connection = fakeConnection({ isConnected: true });
+
+    monitor.start('lejoe_tiktok', connection as never);
+    monitor.recordMessage('lejoe_tiktok');
+    // No frame of any kind, heartbeat replies included.
+    vi.advanceTimersByTime(TIMEOUT_MS + INTERVAL_MS);
+
+    expect(connection.disconnect).toHaveBeenCalledTimes(1);
+    expect(monitor.getSilentFailureStreak('lejoe_tiktok')).toBe(1);
+  });
+});
+
+describe('HeartbeatMonitor room silence on a live socket', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A room that was heard once and then only answers heartbeats for `ms`. */
+  async function stayQuiet(monitor: HeartbeatMonitor, ms: number) {
+    for (let elapsed = 0; elapsed < ms; elapsed += INTERVAL_MS) {
+      await vi.advanceTimersByTimeAsync(INTERVAL_MS);
+      monitor.recordWireFrame('lejoe_tiktok');
+    }
+  }
+
+  it('drops a silent room whose stream has ended, without a silent-failure streak', async () => {
+    const metrics = fakeMetrics();
+    const isStillLive = vi.fn().mockResolvedValue(false);
+    const monitor = new HeartbeatMonitor(fakeLogger(), metrics, INTERVAL_MS, TIMEOUT_MS, isStillLive);
+    const connection = fakeConnection({ isConnected: true });
+
+    monitor.start('lejoe_tiktok', connection as never);
+    monitor.recordMessage('lejoe_tiktok');
+    await stayQuiet(monitor, ROOM_SILENCE_PROBE_MS + INTERVAL_MS);
+
+    expect(isStillLive).toHaveBeenCalledWith('lejoe_tiktok');
+    expect(connection.disconnect).toHaveBeenCalledTimes(1);
+    // An ended stream is not a failed connection: no streak, so the room
+    // reconnects at once when the streamer goes live again.
+    expect(monitor.getSilentFailureStreak('lejoe_tiktok')).toBe(0);
+    expect(metrics.recordHeartbeatTimeout).not.toHaveBeenCalled();
+  });
+
+  it('keeps a silent room whose stream is still live and asks again one quiet stretch later', async () => {
+    const isStillLive = vi.fn().mockResolvedValue(true);
+    const monitor = new HeartbeatMonitor(fakeLogger(), fakeMetrics(), INTERVAL_MS, TIMEOUT_MS, isStillLive);
+    const connection = fakeConnection({ isConnected: true });
+
+    monitor.start('lejoe_tiktok', connection as never);
+    monitor.recordMessage('lejoe_tiktok');
+    await stayQuiet(monitor, ROOM_SILENCE_PROBE_MS + INTERVAL_MS);
+    expect(isStillLive).toHaveBeenCalledTimes(1);
+
+    await stayQuiet(monitor, ROOM_SILENCE_PROBE_MS + INTERVAL_MS);
+    expect(isStillLive).toHaveBeenCalledTimes(2);
+    expect(connection.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('keeps the connection when the live check cannot tell', async () => {
+    const isStillLive = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error('status API down'));
+    const monitor = new HeartbeatMonitor(fakeLogger(), fakeMetrics(), INTERVAL_MS, TIMEOUT_MS, isStillLive);
+    const connection = fakeConnection({ isConnected: true });
+
+    monitor.start('lejoe_tiktok', connection as never);
+    monitor.recordMessage('lejoe_tiktok');
+    await stayQuiet(monitor, 2 * (ROOM_SILENCE_PROBE_MS + INTERVAL_MS));
+
+    expect(isStillLive).toHaveBeenCalledTimes(2);
+    expect(connection.disconnect).not.toHaveBeenCalled();
   });
 });

@@ -123,4 +123,38 @@ describe('connectToStream guard wiring', () => {
     expect(h.statusChecker.checkLiveStatus).toHaveBeenCalledWith('fresh_room');
     expect(h.service['activeStreams'].has('fresh_room')).toBe(true);
   });
+
+  it('every socket frame, heartbeat replies included, counts as wire liveness for its room', async () => {
+    const h = await buildListenerService();
+    h.service['demandedUsernames'].add('fresh_room');
+    await h.service.connectToStream('fresh_room', 'overlay-1');
+
+    const monitor = h.service['heartbeatMonitor'];
+    const recordWireFrame = vi.spyOn(monitor, 'recordWireFrame');
+    const connection = h.service['activeStreams'].get('fresh_room')!.connection as unknown as {
+      on: { mock: { calls: [string, () => void][] } };
+    };
+    const onFrame = connection.on.mock.calls.find(([event]) => event === 'websocketData');
+    onFrame![1]();
+
+    expect(recordWireFrame).toHaveBeenCalledWith('fresh_room');
+  });
+});
+
+describe('silent-room live probe wiring', () => {
+  it('reports offline only on a definite answer: a failed check is "cannot tell"', async () => {
+    const h = await buildListenerService();
+    const isStillLive = h.service['heartbeatMonitor']['isStillLive']!;
+    const check = vi.mocked(h.statusChecker.checkLiveStatus);
+
+    check.mockResolvedValueOnce({ isLive: true });
+    expect(await isStillLive('quiet_room')).toBe(true);
+
+    check.mockResolvedValueOnce({ isLive: false });
+    expect(await isStillLive('quiet_room')).toBe(false);
+
+    // A blocked egress or a TikTok API error must never drop a live room.
+    check.mockResolvedValueOnce({ isLive: false, error: new Error('status API 403') });
+    expect(await isStillLive('quiet_room')).toBeUndefined();
+  });
 });
